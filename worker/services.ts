@@ -4,7 +4,7 @@ import { type Env, type VersionRow, type Who, Problem, all, id, logStatement, on
 import { member, sha, token } from "./auth";
 import type { Manifest } from "../shared/model";
 import { type Data } from "../shared/model";
-import { type Req, type Service, address, bodyOf, checkParams, checkService, filled, filter, inputs, isChange, parse, publicHost, refusal, sent, shape, tidyKey, tidySetting, trim, vendorSays } from "../shared/service";
+import { type Req, type Service, address, bodyOf, checkParams, checkService, filled, filter, inputs, isChange, parse, publicHost, refusal, sent, shape, specOf, tidyKey, tidySetting, trim, vendorSays } from "../shared/service";
 import { lock, unlock, type Back, Refused, beginSignIn, callTool, exchange, finishSignIn, keepSignIn, listTools, passFor, target } from "./accounts";
 import type { Offer } from "./check";
 import { DIRECTORY } from "./directory";
@@ -141,8 +141,8 @@ async function permit(env: Env, who: Who, body: any, change: boolean) {
   }
   const row = await find(env, ws, name);
   const trying = body.version && row && row.workspace_id === ws && (await testOf(env, row)) ? row.next : null; // previews may use a source that was tested and is allowed together with the app
-  if (!row || !(trying || (row.spec && row.status === "active"))) throw new Problem(`${row ? (JSON.parse(row.spec ?? row.next!) as Service).title : name} is not connected yet. A manager can connect it in the home.`, 409);
-  const s = JSON.parse(trying ?? row.spec!) as Service, r = s.requests.find((x) => x.name === request);
+  if (!row || !(trying || (row.spec && row.status === "active"))) throw new Problem(`${row ? (specOf(row.spec ?? row.next!)).title : name} is not connected yet. A manager can connect it in the home.`, 409);
+  const s = specOf(trying ?? row.spec!), r = s.requests.find((x) => x.name === request);
   if (!r) throw new Problem(`${s.title} no longer offers "${request}".`, 404);
   if (isChange(r) !== change) throw new Problem(change ? `"${request}" only reads.` : `"${request}" makes a change, so it needs runAction.`);
   const given = body.params && typeof body.params === "object" ? body.params : {}; let values: Record<string, string> = {};
@@ -155,7 +155,7 @@ export async function useService(env: Env, who: Who, body: any, origin: string) 
   return { data: a.data, updated: a.fetched, stale: a.stale, note: a.note, again: Math.max(5, r.refresh_seconds) * 1000, by: s.title };
 }
 /** Long ids and lists, readable for a person. */
-const neat = (v: unknown): string => { let x = v; if (typeof x === "string" && /^[[{]/.test(x)) try { x = JSON.parse(x); } catch {} return (Array.isArray(x) ? x.map((y) => (y && typeof y === "object" ? Object.entries(y).map(([k, z]) => `${k} ${neat(z)}`).join(", ") : String(y))).join("; ") : x && typeof x === "object" ? Object.entries(x).map(([k, z]) => `${k} ${neat(z)}`).join(", ") : String(x).replace(/^gid:\/\/.*\//, "")).slice(0, 200); };
+const neat = (v: unknown): string => { let x = v; if (typeof x === "string" && /^[[{]/.test(x)) try { x = specOf(x); } catch {} return (Array.isArray(x) ? x.map((y) => (y && typeof y === "object" ? Object.entries(y).map(([k, z]) => `${k} ${neat(z)}`).join(", ") : String(y))).join("; ") : x && typeof x === "object" ? Object.entries(x).map(([k, z]) => `${k} ${neat(z)}`).join(", ") : String(x).replace(/^gid:\/\/.*\//, "")).slice(0, 200); };
 /** What an app calls to change something. The home shows a question first when it matters; the app cannot answer it. */
 export async function act(env: Env, who: Who, body: any, origin: string) {
   const { ws, row, s, r, values, given, appName } = await permit(env, who, body, true), app = String(body.app);
@@ -172,7 +172,7 @@ export async function act(env: Env, who: Who, body: any, origin: string) {
 /** A change that an approved connection makes. The person said yes once, to this event and this change. */
 export async function actFor(env: Env, who: Who, name: string, request: string, params: Data, app: string, origin: string) {
   const row = await one<ServiceRow>(env, `SELECT * FROM services WHERE workspace_id=? AND name=?`, who.workspaceId, name); if (!row?.spec || row.status !== "active") throw new Problem(`${name} is not connected.`);
-  const s = JSON.parse(row.spec) as Service, r = s.requests.find((x) => x.name === request); if (!r || !isChange(r)) throw new Problem(`${s.title} no longer offers this.`);
+  const s = specOf(row.spec), r = s.requests.find((x) => x.name === request); if (!r || !isChange(r)) throw new Problem(`${s.title} no longer offers this.`);
   const p = s.kind === "mcp" ? { values: {}, problem: undefined } : checkParams(r, params); if (p.problem) throw new Problem(p.problem);
   await count(env, row.id, s); await visit(env, row, s, r, p.values, await openKey(env, row, s), origin, params);
   await env.DB.batch([env.DB.prepare(`UPDATE service_cache SET until=0 WHERE service_id=? AND lease=0`).bind(row.id), logStatement(env, who.workspaceId, who.name, `${app} to ${s.title}`, r.about)]);
@@ -180,13 +180,13 @@ export async function actFor(env: Env, who: Who, name: string, request: string, 
 /** The change in connected software that a connection wants to make, or why it cannot. */
 export async function changeOf(env: Env, ws: string, name: string, request: string): Promise<{ service?: Service; request?: Req; problem?: string }> {
   const row = await one<ServiceRow>(env, `SELECT * FROM services WHERE workspace_id=? AND name=?`, ws, name); if (!row?.spec || row.status !== "active") return { problem: "The software is not connected." };
-  const s = JSON.parse(row.spec) as Service, r = s.requests.find((x) => x.name === request); return !r ? { problem: `${s.title} has no request called "${request}".` } : !isChange(r) ? { problem: `"${request}" only reads.` } : { service: s, request: r };
+  const s = specOf(row.spec), r = s.requests.find((x) => x.name === request); return !r ? { problem: `${s.title} has no request called "${request}".` } : !isChange(r) ? { problem: `"${request}" only reads.` } : { service: s, request: r };
 }
 /** Pictures from connected software, only from the hosts its description names. */
 export async function picture(env: Env, who: Who, url: URL) {
   const want = new URL(url.searchParams.get("url") ?? "x:"), version = url.searchParams.get("version"), app = url.searchParams.get("app");
   const v = await one<{ manifest: string }>(env, version && who.role === "manager" ? `SELECT v.manifest FROM versions v JOIN apps a ON a.id=v.app_id WHERE v.id=? AND a.workspace_id=?` : `SELECT v.manifest FROM apps a JOIN versions v ON v.id=a.live WHERE a.id=? AND a.workspace_id=? AND EXISTS(SELECT 1 FROM service_grants g WHERE g.app_id=a.id AND g.revoked=0${who.role === "worker" ? " AND g.worker=1" : ""})`, version && who.role === "manager" ? version : app, who.workspaceId);
-  let ok = false; for (const n of v ? (JSON.parse(v.manifest) as Manifest).services ?? [] : []) { const r = await find(env, who.workspaceId, n.name); if (r?.spec && r.status === "active" && (JSON.parse(r.spec) as Service).images?.includes(want.hostname)) ok = true; }
+  let ok = false; for (const n of v ? (JSON.parse(v.manifest) as Manifest).services ?? [] : []) { const r = await find(env, who.workspaceId, n.name); if (r?.spec && r.status === "active" && (specOf(r.spec)).images?.includes(want.hostname)) ok = true; }
   if (!ok || want.protocol !== "https:" || want.port || !publicHost(want.hostname)) throw new Problem("That picture is not allowed.", 403);
   const r = await fetch(target(env, want), { redirect: "manual", signal: AbortSignal.timeout(12_000) }), type = r.headers.get("content-type") ?? "";
   if (!r.ok || !/^image\/(png|jpe?g|webp|gif|avif)/.test(type) || Number(r.headers.get("content-length") ?? 0) > 6e6) { await r.body?.cancel(); throw new Problem("That picture could not be loaded.", 502); }
@@ -242,9 +242,9 @@ const brief = ({ template, ...s }: Service & { template?: Partial<Service> }, wa
 export async function serviceState(env: Env, ws: string, name: string, want?: string[]) {
   const row = await find(env, ws, name);
   if (!row) throw new Problem("There is no service with that name.");
-  if (row.workspace_id !== ws) { const { auth: _a, headers: _h, ...rest } = JSON.parse(row.spec!); return { service: name, state: "ready to use, nothing to set up", answers_look_like: JSON.parse(row.shape ?? "{}"), reminder: REMINDER, description: rest }; }
+  if (row.workspace_id !== ws) { const { auth: _a, headers: _h, ...rest } = specOf(row.spec!); return { service: name, state: "ready to use, nothing to set up", answers_look_like: JSON.parse(row.shape ?? "{}"), reminder: REMINDER, description: rest }; }
   const t = await testOf(env, row), looks = t?.shape ?? row.shape;
-  return { service: name, state: t ? "tested and working; the person allows it together with the app" : { pending: "waiting for the person to connect it in their home. You can already build with service_samples", active: row.next ? "in use; a changed version is waiting for the person" : "in use", off: "turned off by the person" }[row.status], problem: t?.error ?? row.error ?? undefined, answers_look_like: looks ? JSON.parse(looks) : undefined, reminder: REMINDER, how_to_use: "Requests with change true are called with runAction, the others with useService. Send exactly the listed params, or the tool's own input.", description: brief(JSON.parse(row.status === "active" && row.spec && !row.next ? row.spec : row.next ?? row.spec!), want) };
+  return { service: name, state: t ? "tested and working; the person allows it together with the app" : { pending: "waiting for the person to connect it in their home. You can already build with service_samples", active: row.next ? "in use; a changed version is waiting for the person" : "in use", off: "turned off by the person" }[row.status], problem: t?.error ?? row.error ?? undefined, answers_look_like: looks ? JSON.parse(looks) : undefined, reminder: REMINDER, how_to_use: "Requests with change true are called with runAction, the others with useService. Send exactly the listed params, or the tool's own input.", description: brief(specOf(row.status === "active" && row.spec && !row.next ? row.spec : row.next ?? row.spec!), want) };
 }
 
 /** Allows the sources an app needs, as part of keeping that app. `seen` is what the person had on screen. */
@@ -253,10 +253,10 @@ export async function allowWithApp(env: Env, who: Who, needs: { name: string; re
   for (const n of needs) {
     const row = await find(env, who.workspaceId, n.name);
     if (!row) throw new Problem(`The source "${n.name}" is gone. Ask Claude to set it up again.`);
-    const has = (x: string | null) => !!x && n.requests.every((q) => (JSON.parse(x) as Service).requests.some((r) => r.name === q));
+    const has = (x: string | null) => !!x && n.requests.every((q) => (specOf(x)).requests.some((r) => r.name === q));
     if (row.status === "active" && has(row.spec) && !(row.workspace_id === who.workspaceId && row.next)) continue;
     const t = row.workspace_id === who.workspaceId ? await testOf(env, row) : null;
-    if (!t) { if (row.status === "active" && has(row.spec)) continue; throw new Problem(`Connect ${(JSON.parse(row.next ?? row.spec!) as Service).title} first. It is on your home screen.`); }
+    if (!t) { if (row.status === "active" && has(row.spec)) continue; throw new Problem(`Connect ${(specOf(row.next ?? row.spec!)).title} first. It is on your home screen.`); }
     if (seen[n.name] !== row.next) throw new Problem("A source this app uses has just changed. Open the preview again.", 409);
     todo.push([row, t]);
   }
@@ -264,14 +264,14 @@ export async function allowWithApp(env: Env, who: Who, needs: { name: string; re
     const done = await run(env, `UPDATE services SET status='active', rev=rev+1, spec=next, next=NULL, key_id=NULL, cipher=NULL, error=?, shape=? WHERE id=? AND next=?`, t.error, t.shape, row.id, t.seen);
     if (!done.meta.changes) throw new Problem("A source this app uses has just changed. Open the preview again.", 409);
     if (row.key_id) await env.OAUTH_KV.delete(`service-key:${row.key_id}`);
-    const s = JSON.parse(t.seen) as Service; await logStatement(env, who.workspaceId, who.name, s.title, `Allowed to read from ${host(s)}`).run();
+    const s = specOf(t.seen); await logStatement(env, who.workspaceId, who.name, s.title, `Allowed to read from ${host(s)}`).run();
   }
 }
 
 export async function manageService(env: Env, who: Who, key: string, verb: string, body: any, origin: string): Promise<any> {
   const ws = who.workspaceId, row = await one<ServiceRow>(env, `SELECT * FROM services WHERE id=? AND workspace_id=?`, key, ws);
   if (!row) throw new Problem("That source was not found.", 404);
-  const now = JSON.parse(row.next ?? row.spec!) as Service, note = (t: string) => logStatement(env, ws, who.name, now.title, t).run();
+  const now = specOf(row.next ?? row.spec!), note = (t: string) => logStatement(env, ws, who.name, now.title, t).run();
   const forget = (kid: string | null) => (kid ? env.OAUTH_KV.delete(`service-key:${kid}`) : null);
   if (verb === "remove" || verb === "off") await run(env, `UPDATE connections SET status='paused', reason='The software is not connected.' WHERE workspace_id=? AND to_app=? AND status='active'`, ws, `software:${row.name}`);
   if (verb === "remove") {
@@ -308,7 +308,7 @@ export async function manageService(env: Env, who: Who, key: string, verb: strin
 
   // Allow a new or changed source, enter another key, or turn it back on. It must answer before it counts as connected.
   if (body.seen !== (row.next ?? row.spec)) throw new Problem("This source has just been changed. Look at it again before allowing it.", 409);
-  const was = row.spec ? (JSON.parse(row.spec) as Service) : null, set: Record<string, string> = Object.fromEntries((was?.settings ?? []).filter((x) => x.value).map((x) => [x.name, x.value!]));
+  const was = row.spec ? (specOf(row.spec)) : null, set: Record<string, string> = Object.fromEntries((was?.settings ?? []).filter((x) => x.value).map((x) => [x.name, x.value!]));
   for (const x of now.settings) { const raw = body.settings?.[x.name]; if (raw === undefined && set[x.name]) continue; const t = tidySetting(now, x.name, String(raw ?? "")); if (t.problem) throw new Problem(t.problem); set[x.name] = t.value; }
   const s = filled(now, set); if (now.settings.length) { const c = new URL(s.base_url); if (!publicHost(c.hostname) || c.hostname === new URL(origin).hostname) throw new Problem("That address is not allowed."); }
   let secret: string | null = null, typed = false;
@@ -350,7 +350,7 @@ async function connect(env: Env, who: Who, row: ServiceRow, s: Service, secret: 
 export async function signedIn(env: Env, who: Who, url: URL): Promise<string> {
   const get = (x: string) => one<ServiceRow>(env, `SELECT * FROM services WHERE id=? AND workspace_id=?`, x, who.workspaceId), b: Back = await finishSignIn(env, who, url, get, url.origin), row = (await get(b.service_id))!, [seen, set] = JSON.parse(b.seen);
   if (seen !== (row.next ?? row.spec)) throw new Problem("This connection was changed while you were signing in. Look at it again.");
-  const s = filled(JSON.parse(seen) as Service, set), l = await lockKey(env, row.id, s, b.secret), holder = { ...row, key_id: l.kid, cipher: l.cipher };
+  const s = filled(specOf(seen), set), l = await lockKey(env, row.id, s, b.secret), holder = { ...row, key_id: l.kid, cipher: l.cipher };
   await keepSignIn(env, holder, s, b.tokens);
   try { await connect(env, who, holder, s, b.secret, url.origin); } catch (e) { await env.OAUTH_KV.delete(`service-key:${l.kid}`); await run(env, `DELETE FROM accounts WHERE service_id=?`, row.id); throw e; }
   if (row.key_id) await env.OAUTH_KV.delete(`service-key:${row.key_id}`);
@@ -358,7 +358,7 @@ export async function signedIn(env: Env, who: Who, url: URL): Promise<string> {
 }
 
 /* ---- Software people can connect without Claude ---- */
-const extra = async (env: Env) => (await all<{ spec: string }>(env, `SELECT spec FROM vendor_apps ORDER BY created`)).map((v) => ({ words: "", spec: JSON.parse(v.spec) }));
+const extra = async (env: Env) => (await all<{ spec: string }>(env, `SELECT spec FROM vendor_apps ORDER BY created`)).map((v) => ({ words: "", spec: specOf(v.spec) }));
 export const directory = async (env: Env) => [...DIRECTORY, ...(await extra(env)).filter((x) => !DIRECTORY.some((d) => d.spec.name === x.spec.name))].map(({ spec, words }) => ({ name: spec.name, title: spec.title, about: spec.about, words, way: spec.auth.type === "sign_in" ? "Sign in" : "Step by step" }));
 export async function startFromDirectory(env: Env, who: Who, body: any, origin: string) {
   let spec: any = [...DIRECTORY, ...(await extra(env))].find((d) => d.spec.name === body.name)?.spec;
@@ -380,7 +380,7 @@ export async function keyHelp(env: Env, link: string, body: any | null, origin: 
   const h = await sha(link), l = await one<{ service_id: string; user_id: string; seen: string; tries: number }>(env, `SELECT * FROM key_links WHERE id=? AND expires>? AND tries<15`, h, Date.now());
   const row = l && (await one<ServiceRow>(env, `SELECT * FROM services WHERE id=?`, l.service_id)), who = row && (await member(env, l.user_id, row.workspace_id));
   if (!row || who?.role !== "manager" || (row.next ?? row.spec) !== l.seen) throw new Problem("This link was already used or is too old. Ask for a new one.", 404);
-  const s = JSON.parse(l.seen) as Service;
+  const s = specOf(l.seen);
   if (!body) return { title: s.title, about: s.about, home: (await one<{ name: string }>(env, `SELECT name FROM workspaces WHERE id=?`, row.workspace_id))!.name, from: who.name, ...ways(s) };
   await run(env, `UPDATE key_links SET tries=tries+1 WHERE id=?`, h);
   if (![body.key, ...(Array.isArray(body.keys) ? body.keys : [])].some((k) => String(k ?? "").trim())) throw new Problem("Paste the key first.");
@@ -392,10 +392,10 @@ const ways = (s: Service) => { const a = s.auth, base = { inputs: inputs(s), set
 export async function servicesFor(env: Env, ws: string) {
   const rows = await all<ServiceRow & { used: number | null; offered: number; tested: string | null }>(env, `SELECT s.*, u.n AS used, s.workspace_id<>?2 OR l.service_id IS NOT NULL AS offered, t.seen AS tested FROM services s LEFT JOIN service_use u ON u.service_id=s.id AND u.day=?1 LEFT JOIN library l ON l.service_id=s.id LEFT JOIN service_tests t ON t.service_id=s.id
     WHERE s.workspace_id=?2 OR (l.service_id IS NOT NULL AND s.status='active' AND NOT EXISTS (SELECT 1 FROM services o WHERE o.workspace_id=?2 AND o.name=s.name)) ORDER BY s.created`, day(), ws);
-  const ids = new Set((await all<{ id: string }>(env, `SELECT id FROM vendor_apps`)).map((v) => v.id)), tap = new Set<string>(); for (const r of rows) if (await vendorId(JSON.parse(r.next ?? r.spec!)).then((v) => !!v && ids.has(v))) tap.add(r.id);
+  const ids = new Set((await all<{ id: string }>(env, `SELECT id FROM vendor_apps`)).map((v) => v.id)), tap = new Set<string>(); for (const r of rows) if (await vendorId(specOf(r.next ?? r.spec!)).then((v) => !!v && ids.has(v))) tap.add(r.id);
   const apps = await all<{ service: string; name: string }>(env, `SELECT g.service, a.name FROM service_grants g JOIN apps a ON a.id=g.app_id WHERE a.workspace_id=? AND g.revoked=0`, ws);
   return rows.map((r) => {
-    const mine = r.workspace_id === ws, text = mine ? r.next ?? r.spec : r.spec, s = JSON.parse(text!) as Service, was = r.spec ? (JSON.parse(r.spec) as Service) : null;
+    const mine = r.workspace_id === ws, text = mine ? r.next ?? r.spec : r.spec, s = specOf(text!), was = r.spec ? (specOf(r.spec)) : null;
     return { id: mine ? r.id : `ready-${r.name}`, name: r.name, mine, offered: !!r.offered || tap.has(r.id), can_offer: s.kind === "http" && !s.requests.some(isChange) && ["none", "header", "query"].includes(s.auth.type) || (s.auth.type === "sign_in" && !!s.auth.authorize_url && !s.settings.length), status: r.status, changed: mine && !!r.next, tested: mine && !!r.next && r.tested === r.next, seen: mine ? text : "", title: s.title, about: s.about, host: host(s), website: s.website, limit: s.daily_limit, used: mine ? r.used ?? 0 : 0, error: mine ? r.error : null, ...(mine ? { ...ways(s), ...(tap.has(r.id) ? { inputs: [], steps: [], key_url: undefined } : {}) } : { inputs: [], settings: [], sign_in: false, key_help: null, steps: [] }), has_key: !!r.key_id && !!was && host(was) === host(s),
       kind: s.kind, reads: s.requests.filter((q) => !isChange(q)).map((q) => q.about), changes: s.requests.filter(isChange).map((q) => q.about), names: Object.fromEntries(s.requests.map((q) => [q.name, { about: q.about, change: isChange(q), serious: !!q.serious }])), sends: [...new Set(s.requests.flatMap((q) => [...sent(q)].map((n) => (isChange(q) ? "" : q.params[n].about))).filter(Boolean))], apps: apps.filter((a) => a.service === r.name).map((a) => a.name) };
   });
@@ -403,6 +403,6 @@ export async function servicesFor(env: Env, ws: string) {
 /** What each service offers, for checking an app against. */
 export async function offered(env: Env, ws: string): Promise<Record<string, Offer>> {
   const rows = await all<ServiceRow>(env, `SELECT s.* FROM services s LEFT JOIN library l ON l.service_id=s.id WHERE s.workspace_id=?1 OR (l.service_id IS NOT NULL AND s.status='active') ORDER BY s.workspace_id=?1`, ws); // own ones last, so they win
-  return Object.fromEntries(rows.map((r) => { const q = [r.workspace_id === ws ? r.next : null, r.spec].flatMap((x) => (x ? (JSON.parse(x) as Service).requests : [])), of = (c: boolean) => [...new Set(q.filter((x) => isChange(x) === c).map((x) => x.name))]; return [r.name, { reads: of(false), changes: of(true) }]; }));
+  return Object.fromEntries(rows.map((r) => { const q = [r.workspace_id === ws ? r.next : null, r.spec].flatMap((x) => (x ? (specOf(x)).requests : [])), of = (c: boolean) => [...new Set(q.filter((x) => isChange(x) === c).map((x) => x.name))]; return [r.name, { reads: of(false), changes: of(true) }]; }));
 }
 export type { Data };

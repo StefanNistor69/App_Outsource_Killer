@@ -78,6 +78,11 @@ const graph = (v: unknown) => typeof v === "string" && /^\s*(query|mutation|frag
 const inBody = (v: unknown): string[] => (graph(v) ? [] : typeof v === "string" ? holes(v) : v && typeof v === "object" ? Object.values(v).flatMap(inBody) : []);
 export const isChange = (r: Req) => r.change ?? r.method !== "GET";
 
+/** Reads a saved description. Ones saved by earlier versions lack the newer parts, so those get their usual values here. */
+export function specOf(text: string): Service {
+  const s = JSON.parse(text);
+  return { ...s, kind: s.kind ?? "http", settings: s.settings ?? [], images: s.images ?? [], headers: s.headers ?? {}, auth: s.auth ?? { type: "none" }, requests: (s.requests ?? []).map((r: any) => ({ ...r, method: r.method ?? "GET", body_as: r.body_as ?? "json", test: r.test ?? true })) };
+}
 /** The description with this person's own settings filled in. */
 export function filled(s: Service, given: Record<string, string> = {}): Service {
   if (!s.settings.length) return s;

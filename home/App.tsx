@@ -27,7 +27,7 @@ function Btn({ kind = "", onClick, children, disabled, type = "button" }: { kind
 const Page = ({ title, back = "/", children, end }: { title: string; back?: string | null; children: ReactNode; end?: ReactNode }) => <div className="page"><header className="top">{back && <button className="back" onClick={() => go(back)}>Back</button>}{end}</header><h1>{title}</h1>{children}</div>;
 
 export function App() {
-  const [path, setPath] = useState(here()), [home, setHome] = useState<Home | null | "out">(null), [note, setNote] = useState<{ t: string; bad: boolean; n: number } | null>(null), [offline, setOffline] = useState(false);
+  const [path, setPath] = useState(here()), [home, setHome] = useState<Home | null | "out">(null), [note, setNote] = useState<{ t: string; bad: boolean; n: number } | null>(null), [offline, setOffline] = useState<false | "phone" | string>(false);
   useEffect(() => { const f = () => { setPath(here()); scrollTo(0, 0); }; addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
   useEffect(() => onToast((t, bad = false) => setNote({ t, bad, n: Date.now() })), []);
   useEffect(() => { if (!note) return; const k = setTimeout(() => setNote(null), note.bad ? 6000 : 2800); return () => clearTimeout(k); }, [note]);
@@ -37,7 +37,7 @@ export function App() {
       // A phone can keep an old copy open for days. Reload once when the server has moved on, but never while someone is working in an app.
       if (h.client !== CLIENT && !/^\/(a|h\/app)\//.test(location.pathname)) { let tried = true; try { tried = sessionStorage.getItem("moved") === String(h.client); sessionStorage.setItem("moved", String(h.client)); } catch {} if (!tried) return location.reload(); }
       setHome(h); setOffline(false);
-    } catch (e) { const s = (e as ApiError).status; if (s === 401) setHome("out"); else setOffline(true); }
+    } catch (e) { const s = (e as ApiError).status; if (s === 401) setHome("out"); else setOffline(s === 0 ? "phone" : (e as Error).message); }
   }, []);
   useEffect(() => { refresh(); const k = setInterval(() => document.visibilityState === "visible" && refresh(), 3000); const v = () => document.visibilityState === "visible" && refresh(); addEventListener("visibilitychange", v); return () => { clearInterval(k); removeEventListener("visibilitychange", v); }; }, [refresh]);
   useEffect(() => { if (home && home !== "out") { const next = new URLSearchParams(location.search).get("next"); if (next?.startsWith("/authorize?")) location.href = next; } }, [home]);
@@ -48,7 +48,7 @@ export function App() {
   const parts = path.split("/").filter(Boolean);
   let view: ReactNode;
   if (parts[0] === "key" && parts[1]) view = <KeyHelp link={parts[1]} />;
-  else if (!home) view = <div className="page">{offline && <><h1>You are offline</h1><p>Your apps need a connection. This page will continue when you are back.</p></>}</div>;
+  else if (!home) view = <div className="page">{offline === "phone" ? <><h1>You are offline</h1><p>Your apps need a connection. This page will continue when you are back.</p></> : offline && <><h1>Patchbay has a problem</h1><p>Your connection is fine, but the server could not answer. It tries again by itself. {offline}</p></>}</div>;
   else if (home === "out") view = <Door invite={parts[0] === "join" ? parts[1] : undefined} done={refresh} />;
   else if (pinned) view = <Pinned home={home} id={pinned} />;
   else {
@@ -68,7 +68,7 @@ export function App() {
     else if (path === "/install") view = <Page title="Add to your home screen"><InstallSteps /></Page>;
     else view = <Board home={h} refresh={refresh} />;
   }
-  return <>{view}{offline && home && <div className="offline" role="status">Offline. Changes cannot be saved right now.</div>}<div className="toasts" aria-live="polite">{note && <div key={note.n} className={note.bad ? "toast bad" : "toast"}>{note.t}</div>}</div></>;
+  return <>{view}{offline && home && <div className="offline" role="status">{offline === "phone" ? "Offline. Changes cannot be saved right now." : "The server is not answering right now. Trying again."}</div>}<div className="toasts" aria-live="polite">{note && <div key={note.n} className={note.bad ? "toast bad" : "toast"}>{note.t}</div>}</div></>;
 }
 
 /* The board: apps as sockets, connections as cords between them. */

@@ -46,7 +46,14 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS log_ws ON log (workspace_id, id)`,
 ];
 let ready: Promise<unknown> | null = null;
-export const prepare = (env: Env) => (ready ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))).catch((e) => { ready = null; throw e; }));
+/* Cloudflare's free plan allows 50 database statements for each request, so the tables are only made when this version has not made them yet.
+   Raise the number whenever SCHEMA changes. */
+const MADE = "schema-7";
+async function make(env: Env) {
+  if (await env.DB.prepare(`SELECT 1 FROM upgrades WHERE name=?`).bind(MADE).first().catch(() => null)) return;
+  await env.DB.batch([...SCHEMA, `INSERT OR IGNORE INTO upgrades VALUES ('${MADE}')`].map((s) => env.DB.prepare(s)));
+}
+export const prepare = (env: Env) => (ready ??= make(env).catch((e) => { ready = null; throw e; }));
 
 export const id = () => crypto.randomUUID().replaceAll("-", "").slice(0, 20);
 export const all = async <T>(env: Env, sql: string, ...a: unknown[]) => (await env.DB.prepare(sql).bind(...a).all<T>()).results;

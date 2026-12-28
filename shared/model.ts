@@ -4,7 +4,7 @@
 import { z } from "zod";
 
 /** Raise this when open copies of the home must reload, or when icons must be drawn again. */
-export const CLIENT = 6;
+export const CLIENT = 7;
 
 export type Kind = string; // "text", "number?", "ref:customer", ... A trailing ? means optional.
 export type Fields = Record<string, Kind>;
