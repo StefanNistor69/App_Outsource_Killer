@@ -4,7 +4,7 @@
 import { z } from "zod";
 
 /** Raise this when open copies of the home must reload, or when icons must be drawn again. */
-export const CLIENT = 3;
+export const CLIENT = 4;
 
 export type Kind = string; // "text", "number?", "ref:customer", ... A trailing ? means optional.
 export type Fields = Record<string, Kind>;
@@ -47,6 +47,8 @@ export const Manifest = z.object({
   custom_types: z.array(z.object({ name, label: z.string().min(1).max(40), fields })).max(10).default([]),
   events: z.array(z.object({ name: eventName, description: z.string().max(200), fields })).max(10).default([]),
   actions: z.array(z.object({ name, description: z.string().max(200), input: fields, effect: Effect })).max(10).default([]),
+  services: z.array(z.object({ name, requests: z.array(name).min(1).max(15), worker: z.boolean().default(false), why: z.string().min(3).max(200) })).max(10).default([]),
+  device: z.array(z.enum(["location", "map"])).max(2).default([]),
   samples: z.record(name, z.array(z.record(z.string(), z.unknown())).max(20)).default({}),
 });
 export type Manifest = z.infer<typeof Manifest>;

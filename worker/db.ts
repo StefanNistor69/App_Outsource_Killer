@@ -1,6 +1,6 @@
 import { VOCABULARY, type TypeDef, type Fields } from "../shared/model";
 
-export interface Env { DB: D1Database; OAUTH_KV: KVNamespace; ASSETS: Fetcher; SIGNUP_CODE?: string }
+export interface Env { DB: D1Database; OAUTH_KV: KVNamespace; ASSETS: Fetcher; SIGNUP_CODE?: string; TEST_UPSTREAM?: string }
 export interface Who { userId: string; name: string; workspaceId: string; role: "manager" | "worker" }
 
 const SCHEMA = [
@@ -23,6 +23,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS version_icons (version_id TEXT PRIMARY KEY, svg TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS app_icons (app_id TEXT PRIMARY KEY, svg TEXT NOT NULL, png TEXT, rev INTEGER NOT NULL, failed INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, user_id TEXT NOT NULL, workspace_id TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS services (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, rev INTEGER NOT NULL, spec TEXT, next TEXT, key_id TEXT, cipher TEXT, error TEXT, shape TEXT, created INTEGER NOT NULL, UNIQUE (workspace_id, name))`,
+  `CREATE TABLE IF NOT EXISTS service_grants (app_id TEXT NOT NULL, service TEXT NOT NULL, requests TEXT NOT NULL, worker INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (app_id, service))`,
+  `CREATE TABLE IF NOT EXISTS service_use (service_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (service_id, day))`,
+  `CREATE TABLE IF NOT EXISTS service_cache (key TEXT PRIMARY KEY, service_id TEXT NOT NULL, body TEXT, fetched INTEGER NOT NULL, until INTEGER NOT NULL, lease INTEGER NOT NULL, error TEXT)`,
+  `CREATE INDEX IF NOT EXISTS service_cache_old ON service_cache (service_id, until)`,
   // Icons made before the iPhone centring fix are drawn again, once.
   `CREATE TABLE IF NOT EXISTS upgrades (name TEXT PRIMARY KEY)`,
   `UPDATE app_icons SET png=NULL, rev=rev+1 WHERE NOT EXISTS (SELECT 1 FROM upgrades WHERE name='icons-3')`,

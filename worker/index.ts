@@ -4,6 +4,7 @@ import { checkPassword, endSession, makeUser, startSession, token, whoIs } from 
 import { cursor, deleteApp, details, home, publish } from "./apps";
 import { gate, problemWith } from "./gate";
 import { handleMcp } from "./mcp";
+import { manageService, useService } from "./services";
 import { iconFile, pinLink, pinnedPage, savePng } from "./icons";
 import type { ConnRow, VersionRow } from "./db";
 
@@ -55,6 +56,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (!who) throw new Problem("Sign in first.", 401);
   if (path === "home") return json(await home(env, who));
   if (path === "cursor") return json({ cursor: await cursor(env, who.workspaceId) });
+  if (post && path === "gate" && body.op === "service") return json(await useService(env, who, body, url.origin));
   if (post && path === "gate") return json(await gate(env, who, body));
 
   if (post && /^apps\/[a-z0-9]+\/link$/.test(path)) return json({ url: await pinLink(env, who, path.split("/")[1], url.origin) });
@@ -69,6 +71,12 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!r.meta.changes) throw new Problem("That permission was not found.", 404);
     return json({});
   }
+  if (post && area === "apps" && verb === "service") {
+    const r = await run(env, `UPDATE service_grants SET revoked=? WHERE service=? AND app_id=(SELECT id FROM apps WHERE id=? AND workspace_id=?)`, body.allow ? 0 : 1, String(body.service), key, ws);
+    if (!r.meta.changes) throw new Problem("That permission was not found.", 404);
+    return json({});
+  }
+  if (post && area === "services" && verb) { await manageService(env, who, key, verb, body, url.origin); return json({}); }
   if (post && area === "versions") {
     const v = await one<VersionRow>(env, `SELECT v.* FROM versions v JOIN apps a ON a.id=v.app_id WHERE v.id=? AND a.workspace_id=?`, key, ws);
     if (!v) throw new Problem("That version was not found.", 404);
@@ -135,7 +143,7 @@ async function authorize(req: Request, env: FullEnv, url: URL) {
     if (!who) return Response.redirect(`${url.origin}/h/?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
     if (who.role !== "manager") return page("Ask your manager", "<p>Only managers can connect Claude to this home.</p>", undefined, 403);
     const d = await oauth.describeConsent(request), c = await oauth.beginConsent(request);
-    return page(`Let ${esc(d.clientName)} build apps for you?`, `<p>${d.clientDomain ? `Published by ${esc(d.clientDomain)}.` : "This name was supplied by the app itself."} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>${d.redirectIsLoopback ? "<p><strong>That is a program on this computer.</strong> Continue only if you just started this yourself.</p>" : ""}<ul><li>It can read your apps' code and save new versions.</li><li>It can suggest connections.</li><li>It cannot see your records or approve anything.</li></ul><form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><button name="decision" value="allow">Allow</button><button class="q" name="decision" value="deny">Don't allow</button></form>`, c.headers);
+    return page(`Let ${esc(d.clientName)} build apps for you?`, `<p>${d.clientDomain ? `Published by ${esc(d.clientDomain)}.` : "This name was supplied by the app itself."} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>${d.redirectIsLoopback ? "<p><strong>That is a program on this computer.</strong> Continue only if you just started this yourself.</p>" : ""}<ul><li>It can read your apps' code and save new versions.</li><li>It can suggest connections and outside services.</li><li>It cannot see your records or keys, or approve anything.</li></ul><form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><button name="decision" value="allow">Allow</button><button class="q" name="decision" value="deny">Don't allow</button></form>`, c.headers);
   } catch (e) {
     if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
     if (e instanceof AuthorizationError || e instanceof CimdFetchError || e instanceof Problem) return page("That did not work", `<p>${esc(e instanceof AuthorizationError ? e.description ?? e.message : e.message)}</p><p>Start again from Claude.</p>`, undefined, 400);

@@ -54,6 +54,8 @@ Claude connects from the internet, so this step needs the online version. It can
 | Checks | `worker/check.ts` | Compiles code and compares it with its description file |
 | MCP server | `worker/mcp.ts`, `worker/guide.ts` | What Claude can do, and the guide it follows |
 | Icons and single apps | `worker/icons.ts`, `home/icons.ts` | Icon checks, icon files, and the page and manifest of each app |
+| Services | `shared/service.ts`, `worker/services.ts` | Outside data: the description format, fetching, keys, shared answers, limits |
+| Map and location | `runtime/map.tsx`, `home/Frame.tsx` | Building blocks for apps about places |
 | Shared rules | `shared/model.ts` | Vocabulary, description file format, connection engine |
 | Examples | `examples/` | Three apps used by the tests. They are not installed in your home |
 
@@ -61,6 +63,7 @@ Claude connects from the internet, so this step needs the online version. It can
 - **Claude proposes, people approve.** The MCP server has no tool to approve an app, permission or connection, and none to read records.
 - **Connections use no AI when they run.** Claude writes the mapping once. After approval, plain code runs it, once per event.
 - **Every app can have its own home screen icon.** It is offered as soon as an app is kept, and from every app after that. On a computer, a QR code hands over to the phone. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
+- **Services give apps data from the internet without giving them the internet.** Claude describes a source (address, requests, parameters, answer format) with `propose_service`. A manager sees where it reads from and what it sends, enters any key, and allows it. The gatekeeper then fetches, trims and shares the answers. A new source needs no code and no deploy.
 - **Undo** switches back to a saved version. Records are not rolled back.
 
 ## Known limits of this version
@@ -72,4 +75,8 @@ Claude connects from the internet, so this step needs the online version. It can
 - Photos are stored in the database, shrunk to about 450 KB. Move them to file storage before heavy use.
 - Password checks use more processor time than most requests. If sign-in fails on Cloudflare's free plan with error 1102, move to the paid Workers plan.
 - On iPhone, each new icon signs in its owner once with a one-hour, single-use link. Icons already on a phone do not change when the drawing changes; remove them and add them again.
-- No payments, background work, live location, outside services or public catalog.
+- Services only read (GET, https, up to 8 MB; JSON, CSV, XML or feeds, text). No signing in to personal accounts, no sending or buying, no permanent streams, no zip files, and nothing runs while an app is closed.
+- Large answers use a lot of processor time. If a service fails with error 1102 on Cloudflare's free plan, ask for a smaller part or move to the paid plan.
+- Check each source's terms before you offer an app to customers. Maps use OpenStreetMap's free pictures, which suit light use only; the address to change is in `home/Frame.tsx`.
+- Keys are encrypted, with the unlocking part in a separate store. Both are in your Cloudflare account, so whoever controls that account can reach them.
+- No payments, background work or public catalog.

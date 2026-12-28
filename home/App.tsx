@@ -5,9 +5,10 @@ import qrcode from "qrcode-generator";
 import { Frame } from "./Frame";
 import { CLIENT, type Manifest } from "../shared/model";
 
-interface AppInfo { id: string; name: string; icon: string; live: string | null; draft: string | null; draft_n: number | null; icon_rev: number | null; icon_svg: string | null; draft_svg: string | null }
+interface AppInfo { id: string; name: string; icon: string; live: string | null; draft: string | null; draft_n: number | null; icon_rev: number | null; icon_svg: string | null; draft_svg: string | null; device: string | null }
 interface Conn { id: string; from_app: string; to_app: string; event: string; action: string; mapping: string; description: string; status: "pending" | "active" | "paused"; reason: string | null; last_run: number | null }
-interface Home { client: number; me: { id: string; name: string; role: "manager" | "worker" }; workspace: string; apps: AppInfo[]; connections: Conn[]; cursor: number }
+interface Svc { id: string; name: string; status: "pending" | "active" | "off"; changed: boolean; seen: string; title: string; about: string; host: string; website?: string; limit: number; used: number; error: string | null; key_help: string | null; has_key: boolean; reads: string[]; sends: string[]; apps: string[] }
+interface Home { services: Svc[]; client: number; me: { id: string; name: string; role: "manager" | "worker" }; workspace: string; apps: AppInfo[]; connections: Conn[]; cursor: number }
 const CORDS = ["#2747d8", "#e09600", "#c2327a", "#00857c", "#7a4fd0", "#c9502b"];
 const cord = (i: number) => CORDS[i % CORDS.length];
 const ready = (a: AppInfo) => !!a.icon_rev && a.icon_svg === null;
@@ -53,9 +54,10 @@ export function App() {
     if (app && parts[2] === "preview" && boss) view = app.draft ? <Preview key={app.draft} home={h} app={app} refresh={refresh} /> : <Page title="Nothing to preview"><p>This version has already been kept or discarded.</p></Page>;
     else if (app && parts[2] === "settings" && boss) view = <Settings home={h} app={app} refresh={refresh} />;
     else if (app?.live && (parts[2] === "pin" || parts[2] === "ready")) view = <Pin app={app} fresh={parts[2] === "ready"} />;
-    else if (app?.live) view = <div className="run"><header><button className="back" onClick={() => go("/")}>Home</button><span>{app.name}</span>{boss ? <button className="back" onClick={() => go(`/app/${app.id}/settings`)}>Details</button> : <button className="back" onClick={() => go(`/app/${app.id}/pin`)}>Add to phone</button>}</header>{boss && <Offer app={app} />}<Frame key={app.live} version={app.live} app={app.id} me={h.me} name={app.name} cursor={h.cursor} /></div>;
+    else if (app?.live) view = <div className="run"><header><button className="back" onClick={() => go("/")}>Home</button><span>{app.name}</span>{boss ? <button className="back" onClick={() => go(`/app/${app.id}/settings`)}>Details</button> : <button className="back" onClick={() => go(`/app/${app.id}/pin`)}>Add to phone</button>}</header>{boss && <Offer app={app} />}<Frame key={app.live} version={app.live} app={app.id} me={h.me} name={app.name} cursor={h.cursor} device={app.device ? JSON.parse(app.device) : []} /></div>;
     else if (path === "/create" && boss) view = <Create home={h} />;
     else if (path === "/connections" && boss) view = <Connections home={h} refresh={refresh} />;
+    else if (path === "/services" && boss) view = <Services home={h} refresh={refresh} />;
     else if (path === "/activity" && boss) view = <Activity />;
     else if (path === "/team" && boss) view = <Team me={h.me.id} />;
     else if (path === "/install") view = <Page title="Add to your home screen"><InstallSteps /></Page>;
@@ -87,8 +89,9 @@ function Board({ home, refresh }: { home: Home; refresh(): void }) {
   const waiting = home.connections.filter((c) => c.status === "pending"), stuck = home.connections.filter((c) => c.status === "paused" && c.reason), drafts = home.apps.filter((a) => a.draft);
   return <div className="page board">
     <header className="top"><h1>{home.workspace}</h1><button className="back" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></header>
-    {menu && <nav className="menu">{boss && <><button onClick={() => go("/connections")}>Connections</button><button onClick={() => go("/activity")}>Activity</button><button onClick={() => go("/team")}>Team</button><button onClick={() => go("/create")}>Connect Claude</button></>}<button onClick={() => go("/install")}>Add to home screen</button><button onClick={() => attempt(async () => { await api("logout", {}); location.href = "/h/"; })}>Sign out</button></nav>}
+    {menu && <nav className="menu">{boss && <><button onClick={() => go("/connections")}>Connections</button><button onClick={() => go("/services")}>Services</button><button onClick={() => go("/activity")}>Activity</button><button onClick={() => go("/team")}>Team</button><button onClick={() => go("/create")}>Connect Claude</button></>}<button onClick={() => go("/install")}>Add to home screen</button><button onClick={() => attempt(async () => { await api("logout", {}); location.href = "/h/"; })}>Sign out</button></nav>}
     {!installed && !hidden && <section className="notice"><p><b>Add this to your home screen</b>It opens like any other app on your phone.</p><div><Btn onClick={() => go("/install")}>Show me how</Btn><Btn kind="quiet" onClick={() => { setHidden(true); try { localStorage.setItem("no-install", "1"); } catch {} }}>Not now</Btn></div></section>}
+    {home.services.filter((s) => s.changed).map((s) => <AskService key={s.id + s.seen} s={s} refresh={refresh} />)}
     {drafts.map((a) => <section className="notice" key={a.id}><p><b>{a.name} is ready to try</b>{a.live ? "Claude made a new version. Yours stays as it is until you choose." : "Claude built this app. Look at it before you keep it."}</p><div><Btn onClick={() => go(`/app/${a.id}/preview`)}>Open preview</Btn></div></section>)}
     {waiting.map((c) => <Ask key={c.id} c={c} home={home} refresh={refresh} />)}
     {stuck.map((c) => <section className="notice warn" key={c.id}><p><b>A connection is paused</b>{c.description}. {c.reason}</p><div><Btn kind="quiet" onClick={() => go("/connections")}>Look at it</Btn></div></section>)}
@@ -107,6 +110,25 @@ function Ask({ c, home, refresh }: { c: Conn; home: Home; refresh(): void }) {
   return <section className="notice ask"><p><b>{f?.icon} {f?.name} wants to update {t?.icon} {t?.name}</b>{c.description}. Allow?</p><div><Btn onClick={() => act("allow", "Allowed")}>Allow</Btn><Btn kind="quiet" onClick={() => act("remove", "Not allowed")}>Don't allow</Btn></div></section>;
 }
 
+/* An outside source of data waiting for a yes. It says what comes in and, just as clearly, what goes out. */
+function AskService({ s, refresh, editing = false, done }: { s: Svc; refresh(): Promise<void> | void; editing?: boolean; done?(): void }) {
+  const [key, setKey] = useState(""), need = !!s.key_help && (!s.has_key || editing);
+  const act = (v: string, m: string) => attempt(async () => { await api(`services/${s.id}/${v}`, { key: key || undefined, seen: s.seen }); setKey(""); await refresh(); done?.(); }, m);
+  return <section className="notice ask service"><p><b>{editing ? `New key for ${s.title}` : s.status === "pending" ? `Connect ${s.title}?` : `Change how ${s.title} works?`}</b>{!editing && <>{s.about}</>}</p>
+    {!editing && <dl><dt>Reads from</dt><dd>{s.host}</dd><dt>Gets</dt><dd>{s.reads.join("; ")}</dd><dt>Sends out</dt><dd>{s.sends.length ? s.sends.join("; ") : "Nothing about you or your records"}</dd></dl>}
+    {need && <label className="field"><span>Your key for {s.title}</span><input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} /><small>{s.key_help} It is stored locked, and neither Claude nor your apps can see it.</small></label>}
+    {s.error && <p className="err">{s.error}</p>}
+    <div><Btn disabled={need && !key} onClick={() => act("allow", `${s.title} is connected`)}>{editing ? "Save key" : "Test and allow"}</Btn>{editing ? <Btn kind="quiet" onClick={done}>Cancel</Btn> : <Btn kind="quiet" onClick={() => act("refuse", "Not allowed")}>Don't allow</Btn>}{s.website && /^https:\/\//.test(s.website) && <a className="textlink" href={s.website} target="_blank" rel="noreferrer">About this source</a>}</div></section>;
+}
+function Services({ home, refresh }: { home: Home; refresh(): Promise<void> }) {
+  const [edit, setEdit] = useState(""), act = (s: Svc, v: string, m: string) => attempt(async () => { await api(`services/${s.id}/${v}`, { seen: s.seen }); await refresh(); }, m), on = home.services.filter((s) => s.status !== "pending");
+  return <Page title="Services"><p>Outside sources your apps can read from. Apps never reach the internet themselves: Patchbay fetches only what you allowed.</p>
+    {home.services.filter((s) => s.changed).map((s) => <AskService key={s.id + s.seen} s={s} refresh={refresh} />)}
+    {!home.services.length && <p>Nothing is connected yet. Ask Claude for an app that needs live data, such as weather, prices or news, and it will suggest a source here.</p>}
+    <ul className="rows">{on.map((s) => edit === s.id ? <li key={s.id}><AskService s={s} editing refresh={refresh} done={() => setEdit("")} /></li> : <li key={s.id} className="svc"><span><b>{s.title}{s.status === "off" && ", turned off"}</b>{s.host}<small>{s.apps.length ? `Used by ${s.apps.join(", ")}` : "No app uses it yet"}. {s.used} of {s.limit} requests today.</small>{s.error && <small className="err">{s.error}</small>}</span>
+      <div>{s.status === "off" ? <Btn onClick={() => act(s, "allow", "Turned on")}>Turn on</Btn> : <Btn kind="quiet" onClick={() => act(s, "off", "Turned off")}>Turn off</Btn>}{s.key_help && <Btn kind="quiet" onClick={() => setEdit(s.id)}>Change key</Btn>}<Btn kind="quiet" onClick={() => act(s, "remove", "Removed")}>Remove</Btn></div></li>)}</ul></Page>;
+}
+
 function Preview({ home, app, refresh }: { home: Home; app: AppInfo; refresh(): Promise<void> }) {
   const [d, set] = useState<any>(null), [state, setState] = useState<{ ok: boolean; error?: string } | null>(null), [sheet, setSheet] = useState(false), sent = useRef(false);
   useEffect(() => { attempt(async () => set(await api(`apps/${app.id}`))); }, [app.id]);
@@ -119,11 +141,11 @@ function Preview({ home, app, refresh }: { home: Home; app: AppInfo; refresh(): 
     {m && <Frame version={app.draft!} app={app.id} me={home.me} name={v.name} preview={m} onOpened={opened} />}
     <footer>{state && !state.ok ? <p className="err">This version has an error: {state.error} Tell Claude "check the {v.name} app" and it can fix it.</p> : null}
       <Btn kind="quiet" onClick={discard}>Discard</Btn><Btn disabled={!state?.ok} onClick={() => setSheet(true)}>{state ? "Keep this app" : "Testing…"}</Btn></footer>
-    {sheet && m && <div className="back-drop" onClick={(e) => e.target === e.currentTarget && setSheet(false)}><div className="sheet" role="dialog" aria-modal="true" aria-label="What this app may do">{app.draft_svg && <img className="appicon" src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(app.draft_svg)} alt={`${v.name} icon`} width={72} height={72} />}<h2>{v.name} will be able to</h2><Perms m={m} types={d.types} /><div className="pair"><Btn kind="quiet" onClick={() => setSheet(false)}>Back</Btn><Btn onClick={keep}>Allow and keep</Btn></div></div></div>}
+    {sheet && m && <div className="back-drop" onClick={(e) => e.target === e.currentTarget && setSheet(false)}><div className="sheet" role="dialog" aria-modal="true" aria-label="What this app may do">{app.draft_svg && <img className="appicon" src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(app.draft_svg)} alt={`${v.name} icon`} width={72} height={72} />}<h2>{v.name} will be able to</h2><Perms m={m} types={d.types} services={home.services} /><div className="pair"><Btn kind="quiet" onClick={() => setSheet(false)}>Back</Btn><Btn onClick={keep}>Allow and keep</Btn></div></div></div>}
   </div>;
 }
 const label = (m: Manifest, types: Record<string, string>, t: string) => m.custom_types.find((c) => c.name === t)?.label ?? types[t] ?? t;
-const Perms = ({ m, types }: { m: Manifest; types: Record<string, string> }) => <><ul className="perms">{m.data.map((p) => <li key={p.type}><b>{p.access === "write" ? "See and change" : "See"} {label(m, types, p.type)}</b>{p.why}.{p.worker !== "none" && <em> Workers can {p.worker === "write" ? "see and change" : "see"} this too.</em>}</li>)}{!m.data.length && <li><b>No shared data</b>It works on its own.</li>}</ul>{m.data.every((p) => p.worker === "none") && <p className="fine">Only managers will see this app.</p>}</>;
+const Perms = ({ m, types, services }: { m: Manifest; types: Record<string, string>; services: Svc[] }) => <><ul className="perms">{m.data.map((p) => <li key={p.type}><b>{p.access === "write" ? "See and change" : "See"} {label(m, types, p.type)}</b>{p.why}.{p.worker !== "none" && <em> Workers can {p.worker === "write" ? "see and change" : "see"} this too.</em>}</li>)}{(m.services ?? []).map((s) => { const v = services.find((x) => x.name === s.name); return <li key={"s-" + s.name}><b>Read from {v?.title ?? s.name}</b>{s.why}.{v && v.sends.length > 0 && ` It can send out: ${v.sends.join("; ")}.`}{s.worker && <em> Workers can use this too.</em>}</li>; })}{(m.device ?? []).includes("location") && <li><b>Ask for your location</b>Each person is asked before it is shared.</li>}{(m.device ?? []).includes("map") && <li><b>Show maps</b>Map pictures come from OpenStreetMap, which sees the area you look at.</li>}{!m.data.length && !(m.services ?? []).length && <li><b>No shared data</b>It works on its own.</li>}</ul>{m.data.every((p) => p.worker === "none") && !(m.services ?? []).some((s) => s.worker) && <p className="fine">Only managers will see this app.</p>}</>;
 
 function Settings({ home, app, refresh }: { home: Home; app: AppInfo; refresh(): Promise<void> }) {
   const [d, set] = useState<any>(null), load = useCallback(() => attempt(async () => set(await api(`apps/${app.id}`))), [app.id]), [sure, setSure] = useState(false);
@@ -134,7 +156,7 @@ function Settings({ home, app, refresh }: { home: Home; app: AppInfo; refresh():
     <div className="ident"><Icon a={app} size={84} /><p>{m?.summary}</p></div>
     {app.live && <Btn onClick={() => go(`/app/${app.id}/pin`)}>Add to home screen</Btn>}
     <h2>What it may use</h2>
-    <ul className="switches">{d.grants.map((g: any) => <li key={g.type}><label><span><b>{m ? label(m, d.types, g.type) : g.type}</b>{g.access === "write" ? "See and change" : "See only"}{g.worker !== "none" && ", workers included"}</span><input type="checkbox" role="switch" checked={!g.revoked} onChange={(e) => attempt(async () => { await api(`apps/${app.id}/permission`, { type: g.type, allow: e.target.checked }); await load(); }, e.target.checked ? "Allowed" : "Turned off")} /></label></li>)}</ul>
+    <ul className="switches">{d.grants.map((g: any) => <li key={g.type}><label><span><b>{m ? label(m, d.types, g.type) : g.type}</b>{g.access === "write" ? "See and change" : "See only"}{g.worker !== "none" && ", workers included"}</span><input type="checkbox" role="switch" checked={!g.revoked} onChange={(e) => attempt(async () => { await api(`apps/${app.id}/permission`, { type: g.type, allow: e.target.checked }); await load(); }, e.target.checked ? "Allowed" : "Turned off")} /></label></li>)}{d.service_grants.map((g: any) => <li key={"s-" + g.service}><label><span><b>{g.title}</b>Read from the internet{g.worker ? ", workers included" : ""}</span><input type="checkbox" role="switch" checked={!g.revoked} onChange={(e) => attempt(async () => { await api(`apps/${app.id}/service`, { service: g.service, allow: e.target.checked }); await load(); }, e.target.checked ? "Allowed" : "Turned off")} /></label></li>)}</ul>
     {m && (m.rules.length > 0) && <><h2>How it works</h2><ul className="plain">{m.rules.map((r) => <li key={r}>{r}</li>)}</ul></>}
     <h2>Change it</h2><p>In Claude, say what you want, such as <q>In my Patchbay home, add a field for materials used to {app.name}</q>. You can also ask for a new icon.</p>
     <h2>Versions</h2>
@@ -170,7 +192,7 @@ function Team({ me }: { me: string }) {
 const Copy = ({ text }: { text: string }) => <div className="copy"><code>{text}</code><Btn kind="quiet" onClick={() => attempt(() => navigator.clipboard.writeText(text), "Copied")}>Copy</Btn></div>;
 
 function Create({ home }: { home: Home }) {
-  const ideas = ["Build me an app to plan jobs, with a customer, a worker and a date. The worker marks the job done and enters the hours.", "Build me an app to track what I eat and my calories each day.", "Build me an app to check stock and see what is running low."];
+  const ideas = ["Build me an app to plan jobs, with a customer, a worker and a date. The worker marks the job done and enters the hours.", "Build me an app to track what I eat and my calories each day.", "Build me an app to check stock and see what is running low.", "Build me an app that shows live data from the internet about: (your topic). Find a good source first."];
   return <Page title="Create an app">
     <p>You describe the app to Claude in a normal chat. Claude builds it and sends it here for you to try.</p>
     <h2>First time: connect Claude</h2>
@@ -220,7 +242,7 @@ function Pinned({ home, id }: { home: Home; id: string }) {
   const [guide, setGuide] = useState(new URLSearchParams(location.search).has("pin") && !standalone()), app = home.apps.find((a) => a.id === id);
   if (!app?.live) return <div className="page"><h1>This app is not available</h1><p>It was deleted, or you no longer have access to it.</p><a className="btn aslink" href="/h/">Open your home</a></div>;
   if (guide) return <Guide app={app} skip={() => { history.replaceState({}, "", `/a/${id}`); setGuide(false); }} />;
-  return <div className="run alone"><Frame key={app.live} version={app.live} app={app.id} me={home.me} name={app.name} cursor={home.cursor} /></div>;
+  return <div className="run alone"><Frame key={app.live} version={app.live} app={app.id} me={home.me} name={app.name} cursor={home.cursor} device={app.device ? JSON.parse(app.device) : []} /></div>;
 }
 
 const Dots = () => <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>;

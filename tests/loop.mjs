@@ -41,7 +41,7 @@ try {
   await claude.connect(t).catch(() => {}); await t.finishAuth(code);
   claude = new Client({ name: "test", version: "1" }); await claude.connect(new StreamableHTTPClientTransport(new URL(`${B}/mcp`), { authProvider: auth }));
   const call = async (name, args = {}) => { const r = await claude.callTool({ name, arguments: args }); const x = r.content[0].text; try { return JSON.parse(x); } catch { return x; } };
-  ok((await claude.listTools()).tools.length === 7, "Claude signs in and sees its seven tools");
+  ok((await claude.listTools()).tools.length === 9, "Claude signs in and sees its nine tools");
   const g = await call("get_build_guide"); ok(g.includes("useRecords") && g.includes("time_entry"), "Claude reads the build guide");
 
   // Build three apps from nothing

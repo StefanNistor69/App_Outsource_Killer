@@ -43,7 +43,7 @@ async function newKey(env: Env, who: Who, appId: string, minutes: number) {
 }
 /** Carries someone from the installed home, or from their computer, to their phone's browser without signing in again. */
 export async function pinLink(env: Env, who: Who, appId: string, origin: string) {
-  const app = await one(env, `SELECT 1 FROM apps a WHERE a.id=? AND a.workspace_id=? AND a.live IS NOT NULL AND (?='manager' OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id=a.id AND g.worker<>'none' AND g.revoked=0))`, appId, who.workspaceId, who.role);
+  const app = await one(env, `SELECT 1 FROM apps a WHERE a.id=? AND a.workspace_id=? AND a.live IS NOT NULL AND (?='manager' OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id=a.id AND g.worker<>'none' AND g.revoked=0) OR EXISTS (SELECT 1 FROM service_grants sg WHERE sg.app_id=a.id AND sg.worker=1 AND sg.revoked=0))`, appId, who.workspaceId, who.role);
   if (!app) throw new Problem("That app was not found.", 404);
   return `${origin}/a/${appId}?pin=1&k=${await newKey(env, who, appId, 10)}`;
 }

@@ -2,6 +2,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import css from "./kit.css";
+import { makeMap } from "./map";
 const { useState, useEffect, useRef, useCallback } = React;
 type Node = React.ReactNode;
 
@@ -19,6 +20,42 @@ export function useRecords(type: string) {
   useEffect(() => { load(); listeners.add(load); return () => void listeners.delete(load); }, [load]);
   const change = async (op: string, a: object) => { const r = await ask(op, { type, ...a }); await load(); return r.item; };
   return { ...s, create: (data: object) => change("create", { data }), update: (id: string, data: object) => change("update", { id, data }), remove: (id: string) => change("remove", { id }) };
+}
+/** Reads an allowed outside service and keeps the answer fresh while the app is on screen. Pass null as params to wait. */
+export function useService(service: string, request: string, params: Record<string, unknown> | null = {}) {
+  const [s, set] = useState<{ data: any; loading: boolean; error: string | null; updated: number | null; stale: boolean }>({ data: null, loading: params !== null, error: null, updated: null, stale: false });
+  const key = params === null ? null : JSON.stringify([service, request, params]), now = useRef(key), timer = useRef<any>(0);
+  now.current = key;
+  const load = useCallback(async () => {
+    if (key === null) return;
+    clearTimeout(timer.current); let again = 20_000;
+    try { const [sv, rq, p] = JSON.parse(key), r = await ask("service", { service: sv, request: rq, params: p }); again = r.again; if (now.current === key) set({ data: r.data, loading: false, error: null, updated: r.updated, stale: r.stale }); }
+    catch (e) { if (now.current === key) set((x) => ({ ...x, loading: false, error: (e as Error).message, stale: x.data !== null })); }
+    if (now.current === key) { clearTimeout(timer.current); timer.current = setTimeout(() => (document.visibilityState === "visible" ? load() : (timer.current = -1)), again); }
+  }, [key]);
+  useEffect(() => {
+    if (key === null) { set((x) => ({ ...x, loading: false })); return; }
+    set((x) => ({ ...x, loading: true })); load();
+    const v = () => document.visibilityState === "visible" && timer.current === -1 && load(); addEventListener("visibilitychange", v);
+    return () => { removeEventListener("visibilitychange", v); clearTimeout(timer.current); if (now.current === key) now.current = null; };
+  }, [key, load]);
+  return { ...s, refresh: load };
+}
+/** One-time lookup, for searches and buttons. */
+export const askService = async (service: string, request: string, params: object = {}) => (await ask("service", { service, request, params })).data;
+/** The person's position. It stays null until they agree; ask() shows the question. */
+export function useLocation() {
+  const [s, set] = useState<{ place: { lat: number; lng: number; accuracy: number } | null; loading: boolean; error: string | null }>({ place: null, loading: true, error: null });
+  const get = useCallback((quiet: boolean) => ask("location", { quiet }).then((place) => { set((x) => ({ place: place ?? x.place, loading: false, error: null })); return place; }, (e) => { set((x) => ({ ...x, loading: false, error: e.message })); return null; }), []);
+  useEffect(() => { get(true); const k = setInterval(() => document.visibilityState === "visible" && get(true), 15_000); return () => clearInterval(k); }, [get]);
+  return { ...s, ask: () => get(false) };
+}
+export const MapView = makeMap((z, x, y) => ask("tile", { z, x, y }));
+export function Freshness({ of }: { of: { updated: number | null; stale?: boolean; error?: string | null } }) {
+  const [, tick] = useState(0); useEffect(() => { const k = setInterval(() => tick((n) => n + 1), 5000); return () => clearInterval(k); }, []);
+  if (!of.updated) return of.error ? <p className="k-fresh old" role="status">{of.error}</p> : null;
+  const s = Math.max(0, Math.round((Date.now() - of.updated) / 1000)), t = s < 10 ? "just now" : s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : `${Math.round(s / 3600)} hours ago`;
+  return <p className={of.stale || of.error ? "k-fresh old" : "k-fresh"}>Updated {t}{of.error ? `. ${of.error}` : ""}</p>;
 }
 export const announce = (event: string, key: string, payload: object = {}) => ask("announce", { event, key, payload });
 export const useMe = () => me;
@@ -87,7 +124,7 @@ const chart = (data: any[]) => ({ max: Math.max(1e-9, ...data.map((d) => Number(
 export const BarChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}>{data.map((d: any, i: number) => { const h = ((Number(d.value) || 0) / max) * 110; const b = Math.min(w * 0.7, 56); return <g key={i}><rect x={i * w + (w - b) / 2} y={140 - h} width={b} height={h} rx="3" fill="var(--accent)" /><text x={i * w + w / 2} y={133 - h} textAnchor="middle">{d.value}{unit}</text><text x={i * w + w / 2} y="158" textAnchor="middle">{String(d.label).slice(0, Math.max(3, Math.floor(w / 7)))}</text></g>; })}</svg>; };
 export const LineChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); const p = data.map((d: any, i: number) => [i * w + w / 2, 140 - ((Number(d.value) || 0) / max) * 110]); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}><polyline points={p.map((q: any) => q.join()).join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />{data.map((d: any, i: number) => <g key={i}><circle cx={p[i][0]} cy={p[i][1]} r="4" fill="var(--accent)" />{(data.length < 9 || i === data.length - 1) && <text x={p[i][0]} y={p[i][1] - 9} textAnchor="middle">{d.value}{unit}</text>}{(data.length < 9 || i % Math.ceil(data.length / 6) === 0) && <text x={p[i][0]} y="158" textAnchor="middle">{String(d.label).slice(0, 6)}</text>}</g>)}</svg>; };
 
-const kit = { useRecords, announce, useMe, toast, today, formatDate, Screen, Button, List, Row, Card, Badge, Empty, Stat, Tabs, Sheet, TextField, NumberField, DateField, SelectField, Toggle, PhotoField, Month, BarChart, LineChart };
+const kit = { useService, askService, useLocation, MapView, Freshness, useRecords, announce, useMe, toast, today, formatDate, Screen, Button, List, Row, Card, Badge, Empty, Stat, Tabs, Sheet, TextField, NumberField, DateField, SelectField, Toggle, PhotoField, Month, BarChart, LineChart };
 
 class Guard extends React.Component<any, { bad: boolean }> {
   state = { bad: false };

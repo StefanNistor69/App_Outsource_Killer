@@ -8,13 +8,15 @@ import { type AppRow, type ConnRow, type Env, type VersionRow, type Who, Problem
 import { live, saveDraft } from "./apps";
 import { guide } from "./guide";
 import { member } from "./auth";
+import { proposeService, serviceState } from "./services";
+import { Service } from "../shared/service";
 import { cleanIcon, iconStatement } from "./icons";
 
 const text = (v: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 1) }], isError });
 
 function server(env: Env, who: Who, origin: string) {
   const s = new McpServer({ name: "Patchbay", version: "0.1.0" }, {
-    instructions: "Patchbay is the person's home for small apps that work together. Use it when they want to build, change or connect an app. Always call get_build_guide first. The person approves every app and connection in their home; tell them where to look.",
+    instructions: "Patchbay is the person's home for small apps that work together. Use it when they want to build, change or connect an app, including apps that need data from the internet. Always call get_build_guide first. The person approves every app and connection in their home; tell them where to look.",
   });
   const ws = who.workspaceId;
   const safe = <A>(fn: (a: A) => Promise<unknown>) => async (a: A) => {
@@ -32,10 +34,12 @@ function server(env: Env, who: Who, origin: string) {
       for (const a of apps) {
         const v = await one<VersionRow>(env, `SELECT * FROM versions WHERE app_id=? ORDER BY status='live' DESC, n DESC`, a.id);
         const m = v && (JSON.parse(v.manifest) as M);
-        out.push({ app_id: a.id, name: a.name, state: a.live ? "in use" : "waiting for the person to keep it", summary: m?.summary, data: m?.data, events: m?.events, actions: m?.actions.map(({ name, description, input }) => ({ name, description, input })) });
+        out.push({ app_id: a.id, name: a.name, state: a.live ? "in use" : "waiting for the person to keep it", summary: m?.summary, data: m?.data, events: m?.events, services: m?.services, actions: m?.actions.map(({ name, description, input }) => ({ name, description, input })) });
       }
       const conns = await all<ConnRow>(env, `SELECT * FROM connections WHERE workspace_id=? AND status<>'removed'`, ws);
-      return { apps: out, connections: conns.map((c) => ({ from_app: c.from_app, event: c.event, to_app: c.to_app, action: c.action, description: c.description, status: c.status, problem: c.reason ?? undefined })) };
+      const services = await all<{ name: string }>(env, `SELECT name FROM services WHERE workspace_id=?`, ws), offers = [];
+      for (const x of services) { const st = await serviceState(env, ws, x.name); offers.push({ service: x.name, title: st.description.title, about: st.description.about, state: st.state, requests: st.description.requests.map((r: any) => ({ name: r.name, about: r.about, params: r.params })) }); }
+      return { apps: out, services: offers, connections: conns.map((c) => ({ from_app: c.from_app, event: c.event, to_app: c.to_app, action: c.action, description: c.description, status: c.status, problem: c.reason ?? undefined })) };
     }));
 
   s.registerTool("get_app", { title: "Read an app", description: "The newest code and description file of one app. Call this before changing it.", inputSchema: { app_id: z.string() }, annotations: ro },
@@ -70,6 +74,15 @@ function server(env: Env, who: Who, origin: string) {
       if (!v) throw new Problem("There is no app with that id.");
       return { version: v.n, state: v.status === "live" ? "in use" : v.status === "draft" ? "waiting for the person" : "not kept", opened: { ok: "opened without errors", failed: "failed", untested: "not opened yet" }[v.opened], error: v.error ?? undefined, icon: (await one<{ failed: number }>(env, `SELECT failed FROM app_icons WHERE app_id=?`, app_id))?.failed ? "The drawn icon was not valid SVG, so the emoji is used. Send a new one with draw_icon." : undefined };
     }));
+
+  s.registerTool("propose_service", {
+    title: "Propose an outside service",
+    description: "Lets apps in this home read live or outside data (weather, transport, prices, news, sports, open data and so on). You describe the web address and its answers; the person allows it and enters any key privately. Read the build guide's section on services first. Sending an existing name proposes a change to it.",
+    inputSchema: { service: Service }, annotations: rw,
+  }, safe(async ({ service }: { service: unknown }) => proposeService(env, who, service, origin)));
+
+  s.registerTool("check_service", { title: "Check a service", description: "Whether the person allowed the service, whether it answered, and the structure of its answers. Call this before writing an app that uses it.", inputSchema: { service: z.string() }, annotations: ro },
+    safe(async ({ service }: { service: string }) => serviceState(env, ws, service)));
 
   s.registerTool("draw_icon", { title: "Draw an app icon", description: "Replaces the icon of an app that is already in use with one you draw as SVG. Follow the icon rules in the build guide.", inputSchema: { app_id: z.string(), icon_svg: z.string().max(40000) }, annotations: rw },
     safe(async ({ app_id, icon_svg }: { app_id: string; icon_svg: string }) => {

@@ -8,7 +8,7 @@ const literals = (src: string, fn: string) => {
   return { found, dynamic };
 };
 
-export function checkApp(source: string, input: unknown, known: Record<string, TypeDef>, ownCustom: Set<string>) {
+export function checkApp(source: string, input: unknown, known: Record<string, TypeDef>, ownCustom: Set<string>, services: Record<string, string[]> = {}) {
   const problems: string[] = [], notes: string[] = [];
   const parsed = Manifest.safeParse(input);
   if (!parsed.success) return { problems: parsed.error.issues.map((i) => `description file, ${i.path.join(".") || "top level"}: ${i.message}`), notes, manifest: null, compiled: "" };
@@ -42,6 +42,11 @@ export function checkApp(source: string, input: unknown, known: Record<string, T
     if (a.effect.op === "update" && !a.effect.id) problems.push(`Action "${a.name}" updates a record, so its effect needs an id.`);
   }
 
+  for (const s of m.services) {
+    if (!services[s.name]) problems.push(`There is no service called "${s.name}". Suggest it with propose_service first.`);
+    else for (const r of s.requests) if (!services[s.name].includes(r)) problems.push(`The service "${s.name}" has no request called "${r}".`);
+  }
+
   let compiled = "";
   if (source.length > 200_000) problems.push("The code is over 200 KB. Make the app smaller.");
   else try {
@@ -58,7 +63,15 @@ export function checkApp(source: string, input: unknown, known: Record<string, T
     const ev = new Set(m.events.map((e) => e.name));
     for (const e of said.found) if (!ev.has(e)) problems.push(`The code announces "${e}", but the description file does not list it under events.`);
     for (const e of ev) if (!said.found.has(e)) problems.push(`The description file lists the event "${e}", but the code never announces it.`);
-    if (/\b(fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB)\b/.test(plain)) notes.push("Network and browser storage are blocked inside apps. Use useRecords to save data.");
+    const asked = new Set<string>(), wanted = new Set(m.services.flatMap((s) => s.requests.map((r) => `${s.name}.${r}`)));
+    for (const c of plain.matchAll(/\b(?:useService|askService)\s*\(\s*(?:(["'`])(\w+)\1\s*,\s*(["'`])(\w+)\3)?/g)) c[2] ? asked.add(`${c[2]}.${c[4]}`) : problems.push('useService and askService need the service and request written out, for example useService("weather", "forecast", { city }).');
+    for (const a of asked) if (!wanted.has(a)) problems.push(`The code uses the service request "${a}", but the description file does not list it under services.`);
+    for (const w of wanted) if (!asked.has(w)) problems.push(`The description file asks for the service request "${w}", but the code never uses it.`);
+    for (const [part, word] of [["map", /\bMapView\b/], ["location", /\buseLocation\s*\(/]] as const) {
+      if (word.test(plain) && !m.device.includes(part)) problems.push(`The code uses the ${part}, so add "${part}" under device.`);
+      if (!word.test(plain) && m.device.includes(part)) problems.push(`"${part}" is listed under device, but the code never uses it.`);
+    }
+    if (/\b(fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB)\b/.test(plain)) notes.push("Network and browser storage are blocked inside apps. Use useRecords to save data and useService to read from the internet.");
   } catch (e) { problems.push(`The code does not compile: ${(e as Error).message}`); }
   return { problems, notes, manifest: m, compiled };
 }
