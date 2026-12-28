@@ -1,0 +1,125 @@
+// Runs inside the locked page. Its only way out is one message port to the home.
+import * as React from "react";
+import { createRoot } from "react-dom/client";
+import css from "./kit.css";
+const { useState, useEffect, useRef, useCallback } = React;
+type Node = React.ReactNode;
+
+// Belt and braces next to the page's security policy.
+for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }); } catch {}
+
+let port: MessagePort, me = { id: "", name: "", role: "manager" }, seq = 0;
+const waiting = new Map<number, { ok(v: any): void; no(e: Error): void }>();
+const listeners = new Set<() => void>();
+const ask = (op: string, args: object) => new Promise<any>((ok, no) => { const n = ++seq; waiting.set(n, { ok, no }); port.postMessage({ n, op, ...args }); });
+
+export function useRecords(type: string) {
+  const [s, set] = useState<{ items: any[]; loading: boolean; error: string | null }>({ items: [], loading: true, error: null });
+  const load = useCallback(() => ask("list", { type }).then((r) => set({ items: r.items, loading: false, error: null }), (e) => set((x) => ({ ...x, loading: false, error: e.message }))), [type]);
+  useEffect(() => { load(); listeners.add(load); return () => void listeners.delete(load); }, [load]);
+  const change = async (op: string, a: object) => { const r = await ask(op, { type, ...a }); await load(); return r.item; };
+  return { ...s, create: (data: object) => change("create", { data }), update: (id: string, data: object) => change("update", { id, data }), remove: (id: string) => change("remove", { id }) };
+}
+export const announce = (event: string, key: string, payload: object = {}) => ask("announce", { event, key, payload });
+export const useMe = () => me;
+export const toast = (text: string) => port.postMessage({ op: "toast", text: String(text) });
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+export const today = () => iso(new Date());
+export function formatDate(s?: string) {
+  if (!s) return "";
+  if (s === today()) return "Today";
+  const d = new Date(s + "T12:00:00");
+  return isNaN(+d) ? s : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+export const Screen = ({ title, action, children }: { title: string; action?: Node; children?: Node }) => <main className="k-screen"><div className="k-head"><h1>{title}</h1>{action}</div>{children}</main>;
+export function Button({ kind = "main", onClick, disabled, children, ...rest }: any) {
+  const [busy, set] = useState(false), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => void (alive.current = false); }, []);
+  return <button type="button" className={`k-btn ${kind}`} disabled={disabled || busy} aria-busy={busy} {...rest} onClick={async (e: any) => { const r = onClick?.(e); if (r?.then) { set(true); try { await r; } catch { /* already shown */ } finally { alive.current && set(false); } } }}>{children}</button>;
+}
+export const List = ({ children }: any) => (React.Children.toArray(children).length ? <div className="k-list">{children}</div> : null);
+export const Row = ({ title, subtitle, right, onClick }: any) => { const T: any = onClick ? "button" : "div"; return <T className="k-row" onClick={onClick}><div><b>{title}</b>{subtitle && <small>{subtitle}</small>}</div>{right !== undefined && right !== "" && <div className="k-right">{right}</div>}</T>; };
+export const Card = ({ children, style }: any) => <div className="k-card" style={style}>{children}</div>;
+export const Badge = ({ tone = "plain", children }: any) => <span className={`k-badge ${tone}`}>{children}</span>;
+export const Empty = ({ title, hint, action }: any) => <div className="k-empty"><h2>{title}</h2>{hint && <p>{hint}</p>}{action}</div>;
+export const Stat = ({ label, value }: any) => <div className="k-stat"><b>{value}</b><span>{label}</span></div>;
+export const Tabs = ({ value, onChange, options }: any) => <div className="k-tabs" role="tablist">{options.map((o: any) => { const v = o.value ?? o, l = o.label ?? o; return <button key={v} role="tab" aria-selected={v === value} onClick={() => onChange(v)}>{l}</button>; })}</div>;
+export function Sheet({ open, title, onClose, children }: any) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => e.key === "Escape" && onClose?.(); addEventListener("keydown", k); box.current?.focus(); return () => removeEventListener("keydown", k); }, [open]);
+  return open ? <div className="k-back" onClick={(e) => e.target === e.currentTarget && onClose?.()}><div className="k-sheet" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ outline: "none" }}><header><h2>{title}</h2><button className="k-x" onClick={onClose}>Close</button></header>{children}</div></div> : null;
+}
+const Field = ({ label, children }: any) => <label className="k-field"><span>{label}</span>{children}</label>;
+export const TextField = ({ label, value, onChange, multiline, placeholder }: any) => <Field label={label}>{multiline ? <textarea value={value ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /> : <input value={value ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />}</Field>;
+export function NumberField({ label, value, onChange, placeholder }: any) {
+  const [t, set] = useState(value === undefined || value === null ? "" : String(value));
+  const parse = (s: string) => { const n = Number(s.replace(",", ".")); return s.trim() === "" || !isFinite(n) ? undefined : n; };
+  useEffect(() => { if (parse(t) !== (value ?? undefined)) set(value === undefined || value === null ? "" : String(value)); }, [value]);
+  return <Field label={label}><input inputMode="decimal" value={t} placeholder={placeholder} onChange={(e) => { set(e.target.value); onChange(parse(e.target.value)); }} /></Field>;
+}
+export const DateField = ({ label, value, onChange }: any) => <Field label={label}><input type="date" value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)} /></Field>;
+export const SelectField = ({ label, value, onChange, options = [], placeholder = "Choose" }: any) => <Field label={label}><select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}><option value="">{placeholder}</option>{options.map((o: any) => <option key={o.value ?? o} value={o.value ?? o}>{o.label ?? o}</option>)}</select></Field>;
+export const Toggle = ({ label, value, onChange }: any) => <label className="k-toggle"><input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
+export function PhotoField({ label, value, onChange }: any) {
+  async function pick(f?: File) {
+    if (!f) return;
+    const url = URL.createObjectURL(f), img = new Image();
+    try {
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+      const k = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      let q = 0.75, out = c.toDataURL("image/jpeg", q);
+      while (out.length > 450_000 && q > 0.2) out = c.toDataURL("image/jpeg", (q -= 0.15));
+      onChange(out);
+    } catch { toast("That photo could not be read. Try another one."); } finally { URL.revokeObjectURL(url); }
+  }
+  return <div className="k-field k-photo"><span>{label}</span>{value && <img src={value} alt="" />}<input type="file" accept="image/*" aria-label={label} onChange={(e) => pick(e.target.files?.[0])} /></div>;
+}
+export function Month({ value, onChange, marks = [] }: any) {
+  const [m, set] = useState((value ?? today()).slice(0, 7)), [y, mo] = m.split("-").map(Number);
+  const first = (new Date(y, mo - 1, 1).getDay() + 6) % 7, n = new Date(y, mo, 0).getDate(), go = (d: number) => set(iso(new Date(y, mo - 1 + d, 1)).slice(0, 7));
+  return <div className="k-month"><header><button onClick={() => go(-1)} aria-label="Previous month">‹</button>{new Date(y, mo - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}<button onClick={() => go(1)} aria-label="Next month">›</button></header>
+    <div className="k-days">{[1, 2, 3, 4, 5, 6, 7].map((d) => <span key={d}>{new Date(2024, 0, d).toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2)}</span>)}{Array.from({ length: first }, (_, i) => <i key={"e" + i} />)}{Array.from({ length: n }, (_, i) => { const d = `${m}-${String(i + 1).padStart(2, "0")}`; return <button key={d} aria-pressed={d === value} className={marks.includes(d) ? "m" : ""} onClick={() => onChange?.(d)}>{i + 1}</button>; })}</div></div>;
+}
+const chart = (data: any[]) => ({ max: Math.max(1e-9, ...data.map((d) => Number(d.value) || 0)), w: 340 / Math.max(1, data.length) });
+export const BarChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}>{data.map((d: any, i: number) => { const h = ((Number(d.value) || 0) / max) * 110; const b = Math.min(w * 0.7, 56); return <g key={i}><rect x={i * w + (w - b) / 2} y={140 - h} width={b} height={h} rx="3" fill="var(--accent)" /><text x={i * w + w / 2} y={133 - h} textAnchor="middle">{d.value}{unit}</text><text x={i * w + w / 2} y="158" textAnchor="middle">{String(d.label).slice(0, Math.max(3, Math.floor(w / 7)))}</text></g>; })}</svg>; };
+export const LineChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); const p = data.map((d: any, i: number) => [i * w + w / 2, 140 - ((Number(d.value) || 0) / max) * 110]); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}><polyline points={p.map((q: any) => q.join()).join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />{data.map((d: any, i: number) => <g key={i}><circle cx={p[i][0]} cy={p[i][1]} r="4" fill="var(--accent)" />{(data.length < 9 || i === data.length - 1) && <text x={p[i][0]} y={p[i][1] - 9} textAnchor="middle">{d.value}{unit}</text>}{(data.length < 9 || i % Math.ceil(data.length / 6) === 0) && <text x={p[i][0]} y="158" textAnchor="middle">{String(d.label).slice(0, 6)}</text>}</g>)}</svg>; };
+
+const kit = { useRecords, announce, useMe, toast, today, formatDate, Screen, Button, List, Row, Card, Badge, Empty, Stat, Tabs, Sheet, TextField, NumberField, DateField, SelectField, Toggle, PhotoField, Month, BarChart, LineChart };
+
+class Guard extends React.Component<any, { bad: boolean }> {
+  state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  componentDidCatch(e: Error) { fail(e); }
+  render() { return this.state.bad ? <Screen title="This app hit a problem"><p>The error was recorded. Ask Claude to fix it.</p></Screen> : this.props.children; }
+}
+let failed = false;
+function fail(e: unknown) { if (failed) return; failed = true; port?.postMessage({ op: "failed", error: String((e as Error)?.message ?? e) }); }
+
+(window as any).__home = {
+  start(factory: (r: (n: string) => unknown, m: any, e: any) => void) {
+    addEventListener("message", function init(ev) {
+      if (ev.source !== parent || ev.data?.t !== "init" || !ev.ports[0]) return;
+      removeEventListener("message", init);
+      port = ev.ports[0]; me = ev.data.me;
+      port.onmessage = ({ data }) => {
+        if (data.op === "refresh") return listeners.forEach((f) => f());
+        const w = waiting.get(data.n); waiting.delete(data.n);
+        data.error ? w?.no(Object.assign(new Error(data.error), { shown: true })) : w?.ok(data.result);
+      };
+      addEventListener("error", (e) => fail(e.error ?? e.message));
+      // Refused requests are shown by the home, so they are not app crashes.
+      addEventListener("unhandledrejection", (e: any) => { if (e.reason?.shown) e.preventDefault(); else fail(e.reason); });
+      const style = document.createElement("style"); style.textContent = css; document.head.appendChild(style);
+      try {
+        const module = { exports: {} as any };
+        factory((n) => { if (n === "react") return React; if (n === "home") return kit; throw new Error(`Cannot import "${n}"`); }, module, module.exports);
+        const App = module.exports.default;
+        createRoot(document.getElementById("root")!).render(<Guard><App /></Guard>);
+        setTimeout(() => { if (failed) return; if (!document.getElementById("root")!.innerText.trim()) fail("The app opened to an empty screen."); else port.postMessage({ op: "opened" }); }, 900);
+      } catch (e) { fail(e); }
+    });
+  },
+};

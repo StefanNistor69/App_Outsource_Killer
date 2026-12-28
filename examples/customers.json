@@ -1,0 +1,60 @@
+{
+ "name": "Customers",
+ "icon": "🏢",
+ "icon_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop stop-color=\"#0fa68f\"/><stop offset=\"1\" stop-color=\"#00756a\"/></linearGradient></defs><rect width=\"512\" height=\"512\" fill=\"url(#g)\"/><path d=\"M256 112c-70 0-122 52-122 118 0 84 122 176 122 176s122-92 122-176c0-66-52-118-122-118z\" fill=\"#fff\"/><circle cx=\"256\" cy=\"232\" r=\"50\" fill=\"#e4518f\"/></svg>",
+ "description_file": {
+  "summary": "Customers, their details and every visit",
+  "data": [
+   {
+    "type": "customer",
+    "access": "write",
+    "worker": "none",
+    "why": "Keep customer details and visits"
+   }
+  ],
+  "actions": [
+   {
+    "name": "add_visit",
+    "description": "Add a visit to a customer's history",
+    "input": {
+     "customer_id": "ref:customer",
+     "text": "text",
+     "date": "date",
+     "hours": "number?"
+    },
+    "effect": {
+     "op": "update",
+     "type": "customer",
+     "id": "$customer_id",
+     "append": {
+      "field": "history",
+      "item": {
+       "text": "$text",
+       "date": "$date",
+       "hours": "$hours"
+      }
+     }
+    }
+   }
+  ],
+  "samples": {
+   "customer": [
+    {
+     "name": "Hotel Codru",
+     "address": "31 August Street 127",
+     "history": [
+      {
+       "text": "Clean the lobby",
+       "date": "2026-12-27",
+       "hours": 3
+      }
+     ]
+    },
+    {
+     "name": "Bistro Vera",
+     "address": "Pushkin Street 12"
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,89 @@
+{
+ "name": "Jobs",
+ "icon": "🧰",
+ "icon_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><rect width=\"512\" height=\"512\" fill=\"#ffb01f\"/><rect x=\"112\" y=\"196\" width=\"288\" height=\"196\" rx=\"30\" fill=\"#17233b\"/><path d=\"M196 196v-34a28 28 0 0 1 28-28h64a28 28 0 0 1 28 28v34\" fill=\"none\" stroke=\"#17233b\" stroke-width=\"32\"/><path d=\"M190 292l46 46 88-92\" fill=\"none\" stroke=\"#fff\" stroke-width=\"38\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+ "description_file": {
+  "summary": "Plan jobs, give them to a worker and mark them done",
+  "rules": [
+   "Workers see only their own jobs",
+   "A job is finished once, with the hours worked"
+  ],
+  "data": [
+   {
+    "type": "job",
+    "access": "write",
+    "worker": "write",
+    "why": "Plan and finish jobs"
+   },
+   {
+    "type": "person",
+    "access": "read",
+    "worker": "read",
+    "why": "Choose who does a job"
+   },
+   {
+    "type": "customer",
+    "access": "read",
+    "worker": "read",
+    "why": "Show where the job is"
+   }
+  ],
+  "events": [
+   {
+    "name": "job.completed",
+    "description": "A worker finished a job",
+    "fields": {
+     "job_id": "ref:job",
+     "title": "text",
+     "customer_id": "ref:customer",
+     "person_id": "ref:person",
+     "hours": "number",
+     "date": "date"
+    }
+   }
+  ],
+  "samples": {
+   "person": [
+    {
+     "id": "p1",
+     "name": "Ana Rusu"
+    },
+    {
+     "id": "p2",
+     "name": "Ion Ceban"
+    }
+   ],
+   "customer": [
+    {
+     "id": "c1",
+     "name": "Hotel Codru",
+     "address": "31 August Street 127"
+    },
+    {
+     "id": "c2",
+     "name": "Bistro Vera",
+     "address": "Pushkin Street 12"
+    }
+   ],
+   "job": [
+    {
+     "id": "j1",
+     "title": "Clean the lobby",
+     "customer_id": "c1",
+     "person_id": "p1",
+     "date": "2026-12-28",
+     "status": "planned"
+    },
+    {
+     "id": "j2",
+     "title": "Fix kitchen tap",
+     "customer_id": "c2",
+     "person_id": "p2",
+     "date": "2026-12-27",
+     "status": "done",
+     "hours": 1.5
+    }
+   ]
+  }
+ }
+}

@@ -1,1 +1,75 @@
-"# App_Outsource_Killer" 
+# Patchbay (working name)
+
+A home for small apps that work together. You describe an app to Claude in a normal chat, Claude builds it through this project's MCP server, and you try it and keep it in your home. Connected apps update each other.
+
+## Put it online (about 10 minutes)
+
+You need [Node.js](https://nodejs.org) 22 or newer and a free Cloudflare account. In a terminal, inside this folder:
+
+```
+npm install
+npx wrangler login
+npm run deploy
+```
+
+The first deploy creates the database for you and prints your address, such as `https://patchbay.<your-name>.workers.dev`.
+
+Then, straight away:
+
+1. Stop strangers from signing up: `npx wrangler secret put SIGNUP_CODE` and type any code. New homes now need it.
+2. Open the address, choose **Create a new home** and sign up. You are the manager.
+3. On your phone, open the same address and follow **Add to home screen**.
+
+## Update
+
+```
+git pull
+npm install
+npm run deploy
+```
+
+Your apps, people and records stay, because they live in your Cloudflare database, not in this folder.
+
+## Connect Claude
+
+1. In Claude on the web or desktop, open the connector settings and add a custom connector.
+2. Paste your address with `/mcp` at the end.
+3. Choose Connect. Your home asks for permission; choose Allow.
+
+Then ask, for example: *Using my Patchbay connector, build me an app to plan jobs.* Building uses your Claude plan, not API credits.
+
+Claude connects from the internet, so this step needs the online version. It cannot reach a copy running only on your computer.
+
+## Try it on your computer first
+
+`npm run dev`, then open http://localhost:8787. `npm test` runs the whole loop in a real Chrome (set `CHROME` to its path if it is not at `/usr/bin/google-chrome`).
+
+## How it fits together
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Home | `home/` | Installable web app: board, preview, approvals, connections, activity, team |
+| Runtime | `runtime/` | Runs inside each app's locked page; the components apps are built from |
+| Gatekeeper | `worker/gate.ts` | Checks and logs every read and write; runs connections |
+| Checks | `worker/check.ts` | Compiles code and compares it with its description file |
+| MCP server | `worker/mcp.ts`, `worker/guide.ts` | What Claude can do, and the guide it follows |
+| Icons and single apps | `worker/icons.ts`, `home/icons.ts` | Icon checks, icon files, and the page and manifest of each app |
+| Shared rules | `shared/model.ts` | Vocabulary, description file format, connection engine |
+| Examples | `examples/` | Three apps used by the tests. They are not installed in your home |
+
+- **No deploy per app.** App code is a database row. The home loads the kept version into a sandboxed frame.
+- **Claude proposes, people approve.** The MCP server has no tool to approve an app, permission or connection, and none to read records.
+- **Connections use no AI when they run.** Claude writes the mapping once. After approval, plain code runs it, once per event.
+- **Every app can have its own home screen icon.** Open an app, then Details, then Add to home screen. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
+- **Undo** switches back to a saved version. Records are not rolled back.
+
+## Known limits of this version
+
+- Get an outside security review before real customer or staff data goes in, and check the privacy rules for staff data in your country.
+- No password reset or email. If someone is locked out, invite them again with another email address.
+- Open screens refresh every 3 seconds. Apps need a connection; only the home's own screens open offline.
+- Actions make one change each: create a record, or update one. Lists show the newest 1,000 records of a type.
+- Photos are stored in the database, shrunk to about 450 KB. Move them to file storage before heavy use.
+- Password checks use more processor time than most requests. If sign-in fails on Cloudflare's free plan with error 1102, move to the paid Workers plan.
+- On iPhone, each new icon signs in its owner once with a one-hour, single-use link. Icons already on a phone do not change when the drawing changes; remove them and add them again.
+- No payments, background work, live location, outside services or public catalog.
