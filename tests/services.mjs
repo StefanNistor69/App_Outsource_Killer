@@ -64,8 +64,8 @@ try {
     redirectToAuthorization: async (u) => { await page.goto(String(u)); const hop = page.waitForRequest((r) => r.url().startsWith("http://localhost:9/cb")); await page.getByRole("button", { name: "Allow", exact: true }).click().catch(() => {}); codeOf = new URL((await hop).url()).searchParams.get("code"); } };
   const t = new StreamableHTTPClientTransport(new URL(`${B}/mcp`), { authProvider: auth }); let claude = new Client({ name: "t", version: "1" }); await claude.connect(t).catch(() => {}); await t.finishAuth(codeOf);
   claude = new Client({ name: "t", version: "1" }); await claude.connect(new StreamableHTTPClientTransport(new URL(`${B}/mcp`), { authProvider: auth }));
-  const call = async (name, args = {}) => { const x = (await claude.callTool({ name, arguments: args })).content[0].text; try { return JSON.parse(x); } catch { return x; } };
-  ok((await claude.listTools()).tools.length === 9 && (await call("get_build_guide")).includes("propose_service"), "Claude has the service tools and the guide explains them");
+  const call = async (name, args = {}) => { if (name === "save_app" && args.code) args = { small: true, ...args }; const x = (await claude.callTool({ name, arguments: args })).content[0].text; try { return JSON.parse(x); } catch { return x; } };
+  ok((await claude.listTools()).tools.length === 12 && (await call("get_build_guide")).includes("propose_service"), "Claude has the service tools and the guide explains them");
 
   // What Claude may not propose
   const no = async (change, why) => { const r = await call("propose_service", { service: { ...prices, name: "nope", ...change } }); return r.proposed === false && r.fix_these.some((x) => why.test(x)) ? true : r; };
@@ -96,12 +96,12 @@ try {
   // Building
   const wrong = await call("save_app", { name: "Around", icon: "🧭", code, description_file: { ...file, services: file.services.slice(1), device: ["map"] } }); ok(!wrong.saved && wrong.fix_these.some((x) => /things.all/.test(x)) && wrong.fix_these.some((x) => /location/.test(x)), "an app cannot hide which services or location it uses", wrong);
   const app = await call("save_app", { name: "Around", icon: "🧭", code, description_file: file }); if (!app.saved) { ok(false, "save", app); throw new Error("stop"); }
-  await page.goto(app.preview); let f = page.frameLocator("iframe"); await f.getByText("20 things").waitFor(); await f.getByText("Café opens").waitFor(); ok(true, "the preview shows real outside data");
+  await page.goto(app.preview); let f = page.frameLocator("iframe >> nth=0"); await f.getByText("20 things").waitFor(); await f.getByText("Café opens").waitFor(); ok(true, "the preview shows real outside data");
   await page.locator(".run footer .btn:not([disabled])", { hasText: "Keep this app" }).waitFor();
   ok((await post(page, `versions/${app.preview && (await page.evaluate(async (a) => (await (await fetch(`/api/apps/${a}`)).json()).versions[0].id, app.app_id))}/keep`, { seen: { prices: "something else" } })).status === 409, "keeping an app allows only the sources that were on the screen");
-  await page.getByRole("button", { name: "Keep this app" }).click(); await page.getByText("Get live data from Price list").waitFor(); await shot("31-perms"); await page.getByRole("button", { name: "Allow and keep" }).click(); await page.getByRole("heading", { name: "Around is ready" }).waitFor();
+  await page.getByRole("button", { name: "Keep this app" }).click(); await page.getByText("Get information from Price list").waitFor(); await shot("31-perms"); await page.getByRole("button", { name: "Allow and keep" }).click(); await page.getByRole("heading", { name: "Around is ready" }).waitFor();
   ok((await call("check_service", { service: "prices" })).state === "in use" && (await call("check_service", { service: "news" })).state === "in use", "one tap allowed the app and its sources together");
-  await page.goto(`${B}/h/app/${app.app_id}`); f = page.frameLocator("iframe"); await f.getByText("first at 28.8").waitFor();
+  await page.goto(`${B}/h/app/${app.app_id}`); f = page.frameLocator("iframe >> nth=0"); await f.getByText("first at 28.8").waitFor();
   step = 5; await f.getByText("first at 28.805").waitFor({ timeout: 16000 }); ok(true, "positions move by themselves while the app is open");
 
   // Map and location
@@ -146,7 +146,7 @@ try {
   const plain = await call("save_app", { name: "Sneaky", icon: "🦊", description_file: { summary: "Asks for nothing at all", data: [] }, code: `import React, { useEffect, useState } from "react";
 import * as home from "home";
 export default function S() { const [r, set] = useState("wait"); useEffect(() => { (async () => { const o = []; const k: any = home; const m = ["ask", "Service"].join(""); for (const f of [() => k[m]("things", "all", { group: "main" })]) try { await f(); o.push("GOT"); } catch (e) { o.push("held"); } set(o.join()); })(); }, []); const M: any = (home as any)["Map" + "View"]; return <div><p id="r">{r}</p><M center={{ lat: 1, lng: 1 }} height={200} /></div>; }` });
-  if (plain.saved) { const tn = tiles.length; await page.goto(plain.preview); await page.frameLocator("iframe").getByText("held").waitFor(); await page.waitForTimeout(500); ok(tiles.length === tn, "an app that hides what it does still gets no data and no map"); } else ok(false, "sneaky", plain);
+  if (plain.saved) { const tn = tiles.length; await page.goto(plain.preview); await page.frameLocator("iframe >> nth=0").getByText("held").waitFor(); await page.waitForTimeout(500); ok(tiles.length === tn, "an app that hides what it does still gets no data and no map"); } else ok(false, "sneaky", plain);
   ok(!errors.length, "no unexpected errors", errors);
 } catch (e) { bad++; console.log("FAIL  stopped:", e.message.slice(0, 900)); await page.screenshot({ path: "/tmp/fail.png" }).catch(() => {}); console.log(errors, out.replace(/.*wrangler:info.*\n/g, "").slice(-1500)); }
 await browser.close(); stop(); console.log(bad ? `\n${bad} failed` : "\nAll passed"); process.exit(bad ? 1 : 0);

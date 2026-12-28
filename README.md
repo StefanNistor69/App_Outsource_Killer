@@ -64,19 +64,28 @@ Claude connects from the internet, so this step needs the online version. It can
 - **Connections use no AI when they run.** Claude writes the mapping once. After approval, plain code runs it, once per event.
 - **Every app can have its own home screen icon.** It is offered as soon as an app is kept, and from every app after that. On a computer, a QR code hands over to the phone. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
 - **Services give apps data from the internet without giving them the internet.** Claude describes a source (address, requests, parameters, answer format) with `propose_service`. A manager sees where it reads from and what it sends, enters any key, and allows it. The gatekeeper then fetches, trims and shares the answers. A new source needs no code and no deploy.
-- **People should rarely meet a key.** Sources without a key are tested the moment Claude suggests them and are allowed together with the app. A source you connected can be offered to every home (Menu, Live data, Offer to every home), so your users never set it up. Only the first home made on an installation can offer sources; its managers run this Patchbay. When a key cannot be avoided, the person gets steps, a paste button and a link for a helper.
+- **People should rarely meet a key.** Sources without a key are tested the moment Claude suggests them and are allowed together with the app. A source you connected can be offered to every home (Menu, Connected software, Offer to every home), so your users never set it up. Only the first home made on an installation can offer sources; its managers run this Patchbay. When a key cannot be avoided, the person gets steps, a paste button and a link for a helper.
+- **Large apps.** Claude writes an app as many files on a workbench (`write_files`, `edit_file`), and `save_app` checks them together: missing screens, dead links, unknown components, thin or unfinished apps go back to Claude. When you open the preview, every screen is also opened once in a hidden copy on your device, and `check_app` tells Claude which ones crashed, stayed empty or did not fit. The kit in `runtime/pro.tsx` supplies the app frame, tables, forms, boards, charts and maps. `examples/shop` and `examples/drive` are complete apps that Claude studies.
+- **Connected software.** One general connector, with descriptions instead of code. Three ways in: sign in (OAuth, also with registration done by Patchbay itself), a key or client ID with steps, or nothing for open data. Software with an MCP address offers its own tools. `worker/directory.ts` lists software that is ready to pick; Claude can describe any other. Keys and passes are locked with AES-GCM in the database, and what unlocks them is in KV.
+- **Changes need two yeses.** You allow which changes an app may make, and Patchbay asks again before serious ones (money, messages, deleting), on a question the app cannot touch. You can switch that second question off for one action in one app, and back on under Details.
+- **Apps and software can set each other in motion.** An event in one app can run an action in another app or a change in connected software, approved once, without a new version of either.
+- **Vendors that want a registration** (Google, HubSpot and others): connect it once with your own client ID and secret, then choose Offer to every home. Everyone else only signs in. The return address to register is `https://<your address>/oauth/back`.
 - **Undo** switches back to a saved version. Records are not rolled back.
 
 ## Known limits of this version
 
+- Cloudflare's free plan allows 10 ms of computing for each request. Saving the files of a large app can need more, which shows as error 1102. The paid Workers plan ($5 a month) removes this.
+- Nothing runs while no app is open: no webhooks, no background sync, no notifications.
+- Some vendors accept only software they have approved. Patchbay then says so, and a key or your own registration is the way in.
+
 - Get an outside security review before real customer or staff data goes in, and check the privacy rules for staff data in your country.
 - No password reset or email. If someone is locked out, invite them again with another email address.
 - Open screens refresh every 3 seconds. Apps need a connection; only the home's own screens open offline.
-- Actions make one change each: create a record, or update one. Lists show the newest 1,000 records of a type.
+- Actions make one change each: create a record, or update one. Lists hold up to 20,000 records of a type.
 - Photos are stored in the database, shrunk to about 450 KB. Move them to file storage before heavy use.
 - Password checks use more processor time than most requests. If sign-in fails on Cloudflare's free plan with error 1102, move to the paid Workers plan.
 - On iPhone, each new icon signs in its owner once with a one-hour, single-use link. Icons already on a phone do not change when the drawing changes; remove them and add them again.
-- Services only read (GET, https, up to 8 MB; JSON, CSV, XML or feeds, text). No signing in to personal accounts, no sending or buying, no permanent streams, no zip files, and nothing runs while an app is closed.
+- Answers from other software can be up to 8 MB, as JSON, CSV, XML, feeds or text. No permanent streams and no zip files.
 - Large answers use a lot of processor time. If a service fails with error 1102 on Cloudflare's free plan, ask for a smaller part or move to the paid plan.
 - Check each source's terms before you offer an app to customers. Maps use OpenStreetMap's free pictures, which suit light use only; the address to change is in `home/Frame.tsx`.
 - Keys are encrypted, with the unlocking part in a separate store. Both are in your Cloudflare account, so whoever controls that account can reach them.

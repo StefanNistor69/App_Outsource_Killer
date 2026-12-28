@@ -1,6 +1,6 @@
 {
   "name": "patchbay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "dev": "npm run build && wrangler dev --port 8787",
     "deploy": "npm run build && wrangler deploy",
-    "test": "node tests/loop.mjs && node tests/services.mjs"
+    "test": "node tests/loop.mjs && node tests/services.mjs && node tests/software.mjs && node tests/look.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.5.0",

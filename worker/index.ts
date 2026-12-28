@@ -4,7 +4,8 @@ import { checkPassword, endSession, makeUser, startSession, token, whoIs } from 
 import { cursor, deleteApp, details, home, publish } from "./apps";
 import { gate, problemWith } from "./gate";
 import { handleMcp } from "./mcp";
-import { keyHelp, manageService, useService } from "./services";
+import { act, directory, keyHelp, manageService, picture, signedIn, startFromDirectory, useService } from "./services";
+import { clientDocument } from "./accounts";
 import { iconFile, pinLink, pinnedPage, savePng } from "./icons";
 import type { ConnRow, VersionRow } from "./db";
 
@@ -58,7 +59,9 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "home") return json(await home(env, who));
   if (path === "cursor") return json({ cursor: await cursor(env, who.workspaceId) });
   if (post && path === "gate" && body.op === "service") return json(await useService(env, who, body, url.origin));
-  if (post && path === "gate") return json(await gate(env, who, body));
+  if (post && path === "gate" && body.op === "act") return json(await act(env, who, body, url.origin));
+  if (path === "picture") return picture(env, who, url);
+  if (post && path === "gate") return json(await gate(env, who, body, url.origin));
 
   if (post && /^apps\/[a-z0-9]+\/link$/.test(path)) return json({ url: await pinLink(env, who, path.split("/")[1], url.origin) });
 
@@ -77,11 +80,15 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!r.meta.changes) throw new Problem("That permission was not found.", 404);
     return json({});
   }
+  if (path === "directory") return json({ list: await directory(env) });
+  if (post && path === "connect") return json(await startFromDirectory(env, who, body, url.origin));
+  if (post && area === "apps" && verb === "ask-again") { await run(env, `DELETE FROM trusted WHERE app_id=(SELECT id FROM apps WHERE id=? AND workspace_id=?) AND service=? AND request=?`, key, ws, String(body.service), String(body.request)); return json({}); }
   if (post && area === "services" && verb) return json(await manageService(env, who, key, verb, body, url.origin));
   if (post && area === "versions") {
     const v = await one<VersionRow>(env, `SELECT v.* FROM versions v JOIN apps a ON a.id=v.app_id WHERE v.id=? AND a.workspace_id=?`, key, ws);
     if (!v) throw new Problem("That version was not found.", 404);
     if (verb === "opened") { await run(env, `UPDATE versions SET opened=?, error=? WHERE id=?`, body.ok ? "ok" : "failed", body.ok ? null : String(body.error).slice(0, 1000), v.id); return json({}); }
+    if (verb === "looked") { await run(env, `INSERT INTO version_reports VALUES (?,?) ON CONFLICT(version_id) DO UPDATE SET report=excluded.report`, v.id, JSON.stringify(Array.isArray(body.screens) ? body.screens.slice(0, 80) : []).slice(0, 20_000)); return json({}); }
     if (verb === "keep") {
       if (v.opened !== "ok") throw new Problem("Open the preview first, so it can be tested.");
       return json(await publish(env, who, v.id, body.seen && typeof body.seen === "object" ? body.seen : {}));
@@ -144,7 +151,7 @@ async function authorize(req: Request, env: FullEnv, url: URL) {
     if (!who) return Response.redirect(`${url.origin}/h/?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
     if (who.role !== "manager") return page("Ask your manager", "<p>Only managers can connect Claude to this home.</p>", undefined, 403);
     const d = await oauth.describeConsent(request), c = await oauth.beginConsent(request);
-    return page(`Let ${esc(d.clientName)} build apps for you?`, `<p>${d.clientDomain ? `Published by ${esc(d.clientDomain)}.` : "This name was supplied by the app itself."} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>${d.redirectIsLoopback ? "<p><strong>That is a program on this computer.</strong> Continue only if you just started this yourself.</p>" : ""}<ul><li>It can read your apps' code and save new versions.</li><li>It can suggest connections and outside services.</li><li>It cannot see your records or keys, or approve anything.</li></ul><form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><button name="decision" value="allow">Allow</button><button class="q" name="decision" value="deny">Don't allow</button></form>`, c.headers);
+    return page(`Let ${esc(d.clientName)} build apps for you?`, `<p>${d.clientDomain ? `Published by ${esc(d.clientDomain)}.` : "This name was supplied by the app itself."} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>${d.redirectIsLoopback ? "<p><strong>That is a program on this computer.</strong> Continue only if you just started this yourself.</p>" : ""}<ul><li>It can read your apps' code and save new versions.</li><li>It can suggest connections and other software to connect.</li><li>It cannot see your records, keys or accounts, or approve anything.</li></ul><form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><button name="decision" value="allow">Allow</button><button class="q" name="decision" value="deny">Don't allow</button></form>`, c.headers);
   } catch (e) {
     if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
     if (e instanceof AuthorizationError || e instanceof CimdFetchError || e instanceof Problem) return page("That did not work", `<p>${esc(e instanceof AuthorizationError ? e.description ?? e.message : e.message)}</p><p>Start again from Claude.</p>`, undefined, 400);
@@ -173,6 +180,11 @@ export default {
     try {
       await prepare(env);
       if (url.pathname.startsWith("/api/")) return await api(req, env, url);
+      if (url.pathname === "/oauth/client.json") return json(clientDocument(url.origin), 200, { "Cache-Control": "public, max-age=300" });
+      if (url.pathname === "/oauth/back") {
+        const who = await whoIs(env, req), to = (p: string) => new Response(null, { status: 302, headers: { Location: `${url.origin}/h/${p}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+        try { if (who?.role !== "manager") throw new Problem("Sign in to Patchbay in this same browser, then connect once more."); return to(`connected/${await signedIn(env, who, url)}`); } catch (e) { if (!(e instanceof Problem)) console.error(e); return to(`services?problem=${encodeURIComponent(e instanceof Problem ? e.message : "The sign-in could not be completed. Try once more.")}`); }
+      }
       if (url.pathname.startsWith("/run/")) return await sandbox(req, env, url);
       if (url.pathname.startsWith("/icon/")) return await iconFile(env, url);
       if (url.pathname.startsWith("/a/")) return await pinnedPage(req, env, url);

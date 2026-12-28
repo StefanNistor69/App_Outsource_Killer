@@ -3,6 +3,9 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import css from "./kit.css";
 import { makeMap } from "./map";
+import * as pro from "./pro";
+import * as tools from "./tools";
+import { HOME_NAMES } from "../shared/kit-names";
 const { useState, useEffect, useRef, useCallback } = React;
 type Node = React.ReactNode;
 
@@ -11,15 +14,24 @@ for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel
 
 let port: MessagePort, me = { id: "", name: "", role: "manager" }, seq = 0;
 const waiting = new Map<number, { ok(v: any): void; no(e: Error): void }>();
-const listeners = new Set<() => void>();
+const listeners = new Set<() => void>(), changed = new Set<() => void>(), places = new Set<(p: any) => void>();
 const ask = (op: string, args: object) => new Promise<any>((ok, no) => { const n = ++seq; waiting.set(n, { ok, no }); port.postMessage({ n, op, ...args }); });
 
+const PAGES = 20; // up to 20,000 records of one kind
 export function useRecords(type: string) {
-  const [s, set] = useState<{ items: any[]; loading: boolean; error: string | null }>({ items: [], loading: true, error: null });
-  const load = useCallback(() => ask("list", { type }).then((r) => set({ items: r.items, loading: false, error: null }), (e) => set((x) => ({ ...x, loading: false, error: e.message }))), [type]);
-  useEffect(() => { load(); listeners.add(load); return () => void listeners.delete(load); }, [load]);
+  const [s, set] = useState<{ items: any[]; loading: boolean; error: string | null }>({ items: [], loading: true, error: null }), run = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++run.current; let items: any[] = [], before: string | undefined;
+    try {
+      for (let i = 0; i < PAGES; i++) { const r = await ask("list", { type, before }); if (mine !== run.current) return; items = items.concat(r.items); before = r.next; if (!before) break; if (i === 0) set((x) => (x.items.length > items.length ? x : { items, loading: false, error: null })); }
+      set({ items, loading: false, error: null });
+    } catch (e) { if (mine === run.current) set((x) => ({ ...x, loading: false, error: (e as Error).message })); }
+  }, [type]);
+  useEffect(() => { load(); listeners.add(load); return () => { run.current++; listeners.delete(load); }; }, [load]);
   const change = async (op: string, a: object) => { const r = await ask(op, { type, ...a }); await load(); return r.item; };
-  return { ...s, create: (data: object) => change("create", { data }), update: (id: string, data: object) => change("update", { id, data }), remove: (id: string) => change("remove", { id }) };
+  const get = useCallback((id?: string | null) => s.items.find((x) => x.id === id), [s.items]);
+  const createMany = async (rows: object[]) => { for (let i = 0; i < rows.length; i += 50) await ask("create_many", { type, rows: rows.slice(i, i + 50) }); await load(); return rows.length; };
+  return { ...s, get, create: (data: object) => change("create", { data }), createMany, update: (id: string, data: object) => change("update", { id, data }), remove: (id: string) => change("remove", { id }) };
 }
 /** Reads an allowed outside service and keeps the answer fresh while the app is on screen. Pass null as params to wait. */
 export function useService(service: string, request: string, params: Record<string, unknown> | null = {}) {
@@ -37,17 +49,33 @@ export function useService(service: string, request: string, params: Record<stri
     if (key === null) { set((x) => ({ ...x, loading: false })); return; }
     set((x) => ({ ...x, loading: true })); load();
     const v = () => document.visibilityState === "visible" && timer.current === -1 && load(); addEventListener("visibilitychange", v);
-    return () => { removeEventListener("visibilitychange", v); clearTimeout(timer.current); if (now.current === key) now.current = null; };
+    changed.add(load);
+    return () => { changed.delete(load); removeEventListener("visibilitychange", v); clearTimeout(timer.current); if (now.current === key) now.current = null; };
   }, [key, load]);
   return { ...s, refresh: load };
 }
 /** One-time lookup, for searches and buttons. */
 export const askService = async (service: string, request: string, params: object = {}) => (await ask("service", { service, request, params })).data;
+/** Makes a change in connected software. The home asks the person first when it matters. Rejects if it did not happen. */
+export async function runAction(service: string, request: string, params: object = {}) { const r = await ask("act", { service, request, params }); changed.forEach((f) => f()); return r.data; }
+/** For long lists that come in parts. The request must return { items, next } and take the parameter "after". */
+export function useServicePages(service: string, request: string, params: Record<string, unknown> | null = {}) {
+  const first = useService(service, request, params), key = JSON.stringify([service, request, params]), [extra, set] = useState<{ key: string; of: number | null; items: any[]; next: any }>({ key: "", of: null, items: [], next: null }), mine = extra.key === key && extra.of === first.updated;
+  const next = mine ? extra.next : first.data?.next ?? null, items = [...(first.data?.items ?? []), ...(mine ? extra.items : [])];
+  const loadMore = async () => { if (!next) return; const r = (await ask("service", { service, request, params: { ...params, after: next } })).data; set({ key, of: first.updated, items: [...(mine ? extra.items : []), ...(r?.items ?? [])], next: r?.next ?? null }); };
+  return { ...first, items, hasMore: !!next, loadMore };
+}
 /** The person's position. It stays null until they agree; ask() shows the question. */
-export function useLocation() {
-  const [s, set] = useState<{ place: { lat: number; lng: number; accuracy: number } | null; loading: boolean; error: string | null }>({ place: null, loading: true, error: null });
-  const get = useCallback((quiet: boolean) => ask("location", { quiet }).then((place) => { set((x) => ({ place: place ?? x.place, loading: false, error: null })); return place; }, (e) => { set((x) => ({ ...x, loading: false, error: e.message })); return null; }), []);
-  useEffect(() => { get(true); const k = setInterval(() => document.visibilityState === "visible" && get(true), 15_000); return () => clearInterval(k); }, [get]);
+export interface Place { lat: number; lng: number; accuracy: number; speed?: number | null; heading?: number | null }
+/** With { watch: true } the place follows the person as they move, with speed in km/h and heading in degrees. */
+export function useLocation({ watch = false }: { watch?: boolean } = {}) {
+  const [s, set] = useState<{ place: Place | null; loading: boolean; error: string | null }>({ place: null, loading: true, error: null });
+  const get = useCallback((quiet: boolean) => ask("location", { quiet, watch }).then((place) => { set((x) => ({ place: place ?? x.place, loading: false, error: null })); return place; }, (e) => { set((x) => ({ ...x, loading: false, error: e.message })); return null; }), [watch]);
+  useEffect(() => {
+    const start = get(true); if (!watch) { const k = setInterval(() => document.visibilityState === "visible" && get(true), 15_000); return () => clearInterval(k); }
+    // Many phones give no direction, so it is worked out from the last few metres.
+    let mark: Place | null = null, dir: number | null = null; start.then((p) => { mark ??= p; }); const f = (p: Place) => { if (p.heading == null) { if (!mark) mark = p; else if (tools.distanceKm(mark, p) > 0.008) { dir = tools.bearing(mark, p); mark = p; } } else dir = p.heading; set({ place: { ...p, heading: dir }, loading: false, error: null }); }; places.add(f); return () => { places.delete(f); if (!places.size) port.postMessage({ op: "unwatch" }); };
+  }, [get, watch]);
   return { ...s, ask: () => get(false) };
 }
 export const MapView = makeMap((z, x, y) => ask("tile", { z, x, y }));
@@ -70,10 +98,11 @@ export function formatDate(s?: string) {
 }
 
 export const Screen = ({ title, action, children }: { title: string; action?: Node; children?: Node }) => <main className="k-screen"><div className="k-head"><h1>{title}</h1>{action}</div>{children}</main>;
-export function Button({ kind = "main", onClick, disabled, children, ...rest }: any) {
+export function Button({ kind = "main", onClick, disabled, icon, children, ...rest }: any) {
+  if (!onClick && rest.type !== "submit") pro.bridge.dead(typeof children === "string" ? children : "a button");
   const [busy, set] = useState(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => void (alive.current = false); }, []);
-  return <button type="button" className={`k-btn ${kind}`} disabled={disabled || busy} aria-busy={busy} {...rest} onClick={async (e: any) => { const r = onClick?.(e); if (r?.then) { set(true); try { await r; } catch { /* already shown */ } finally { alive.current && set(false); } } }}>{children}</button>;
+  return <button type="button" className={`k-btn ${kind}`} disabled={disabled || busy} aria-busy={busy} {...rest} onClick={async (e: any) => { const r = onClick?.(e); if (r?.then) { set(true); try { await r; } catch { /* already shown */ } finally { alive.current && set(false); } } }}>{icon && <pro.Icon name={icon} size={18} />}{children}</button>;
 }
 export const List = ({ children }: any) => (React.Children.toArray(children).length ? <div className="k-list">{children}</div> : null);
 export const Row = ({ title, subtitle, right, onClick }: any) => { const T: any = onClick ? "button" : "div"; return <T className="k-row" onClick={onClick}><div><b>{title}</b>{subtitle && <small>{subtitle}</small>}</div>{right !== undefined && right !== "" && <div className="k-right">{right}</div>}</T>; };
@@ -82,10 +111,10 @@ export const Badge = ({ tone = "plain", children }: any) => <span className={`k-
 export const Empty = ({ title, hint, action }: any) => <div className="k-empty"><h2>{title}</h2>{hint && <p>{hint}</p>}{action}</div>;
 export const Stat = ({ label, value }: any) => <div className="k-stat"><b>{value}</b><span>{label}</span></div>;
 export const Tabs = ({ value, onChange, options }: any) => <div className="k-tabs" role="tablist">{options.map((o: any) => { const v = o.value ?? o, l = o.label ?? o; return <button key={v} role="tab" aria-selected={v === value} onClick={() => onChange(v)}>{l}</button>; })}</div>;
-export function Sheet({ open, title, onClose, children }: any) {
+export function Sheet({ open, title, onClose, children, wide }: any) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => e.key === "Escape" && onClose?.(); addEventListener("keydown", k); box.current?.focus(); return () => removeEventListener("keydown", k); }, [open]);
-  return open ? <div className="k-back" onClick={(e) => e.target === e.currentTarget && onClose?.()}><div className="k-sheet" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ outline: "none" }}><header><h2>{title}</h2><button className="k-x" onClick={onClose}>Close</button></header>{children}</div></div> : null;
+  return open ? <div className="k-back" onClick={(e) => e.target === e.currentTarget && onClose?.()}><div className={wide ? "k-sheet wide" : "k-sheet"} ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ outline: "none" }}><header><h2>{title}</h2><button className="k-x" onClick={onClose}>Close</button></header>{children}</div></div> : null;
 }
 const Field = ({ label, children }: any) => <label className="k-field"><span>{label}</span>{children}</label>;
 export const TextField = ({ label, value, onChange, multiline, placeholder }: any) => <Field label={label}>{multiline ? <textarea value={value ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /> : <input value={value ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />}</Field>;
@@ -124,7 +153,34 @@ const chart = (data: any[]) => ({ max: Math.max(1e-9, ...data.map((d) => Number(
 export const BarChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}>{data.map((d: any, i: number) => { const h = ((Number(d.value) || 0) / max) * 110; const b = Math.min(w * 0.7, 56); return <g key={i}><rect x={i * w + (w - b) / 2} y={140 - h} width={b} height={h} rx="3" fill="var(--accent)" /><text x={i * w + w / 2} y={133 - h} textAnchor="middle">{d.value}{unit}</text><text x={i * w + w / 2} y="158" textAnchor="middle">{String(d.label).slice(0, Math.max(3, Math.floor(w / 7)))}</text></g>; })}</svg>; };
 export const LineChart = ({ data = [], unit = "" }: any) => { const { max, w } = chart(data); const p = data.map((d: any, i: number) => [i * w + w / 2, 140 - ((Number(d.value) || 0) / max) * 110]); return <svg className="k-chart" viewBox="0 0 340 170" role="img" aria-label={data.map((d: any) => `${d.label} ${d.value}${unit}`).join(", ")}><polyline points={p.map((q: any) => q.join()).join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />{data.map((d: any, i: number) => <g key={i}><circle cx={p[i][0]} cy={p[i][1]} r="4" fill="var(--accent)" />{(data.length < 9 || i === data.length - 1) && <text x={p[i][0]} y={p[i][1] - 9} textAnchor="middle">{d.value}{unit}</text>}{(data.length < 9 || i % Math.ceil(data.length / 6) === 0) && <text x={p[i][0]} y="158" textAnchor="middle">{String(d.label).slice(0, 6)}</text>}</g>)}</svg>; };
 
-const kit = { useService, askService, useLocation, MapView, Freshness, useRecords, announce, useMe, toast, today, formatDate, Screen, Button, List, Row, Card, Badge, Empty, Stat, Tabs, Sheet, TextField, NumberField, DateField, SelectField, Toggle, PhotoField, Month, BarChart, LineChart };
+const mine = { useService, askService, useServicePages, runAction, useLocation, MapView, Freshness, useRecords, announce, useMe, toast, today, formatDate, Screen, Button, List, Row, Card, Badge, Empty, Stat, Tabs, Sheet, TextField, NumberField, DateField, SelectField, Toggle, PhotoField, Month, BarChart, LineChart };
+const everything: Record<string, unknown> = { ...tools, ...pro, ...mine }, kit = Object.fromEntries(HOME_NAMES.map((n) => [n, everything[n]]));
+for (const n of HOME_NAMES) if (!everything[n]) throw new Error(`The kit has no ${n}`);
+
+/* Before the person looks, every screen of a new version is opened once in a hidden copy: does it crash, stay empty, keep loading or run off the side? */
+interface Seen { path: string; title: string; problem?: string }
+const pause = (ms: number) => new Promise((f) => setTimeout(f, ms)), crashed = new Map<string, string>(), lifeless = new Set<string>();
+async function lookAround(): Promise<Seen[]> {
+  const seen: Seen[] = [], root = document.querySelector(".k-main") ?? document.getElementById("root")!, title = () => (root.querySelector("h1") as HTMLElement)?.innerText ?? "";
+  const judge = async (path: string, name: string) => {
+    for (let i = 0; i < 12 && root.querySelector("[aria-busy=true].k-skel"); i++) await pause(300);
+    const text = (root as HTMLElement).innerText.trim(), wide = Math.max(document.documentElement.scrollWidth - innerWidth, root.scrollWidth - (root as HTMLElement).clientWidth);
+    const problem = crashed.get(path) ? `crashed: ${crashed.get(path)}` : root.querySelector(".k-skel") ? "still loading after several seconds" : text.replace(title(), "").trim().length < 8 && !root.querySelector("svg,img,.k-map") ? "almost nothing on it" : wide > 6 ? `wider than a phone by ${wide} pixels` : /\b(undefined|NaN|\[object Object\]|Invalid Date)\b/.test(text) ? `shows "${/\b(undefined|NaN|\[object Object\]|Invalid Date)\b/.exec(text)![0]}" to the person` : undefined;
+    seen.push({ path, title: title() || name, problem });
+  };
+  if (!pro.tour.go) { await judge("/", ""); return seen; }
+  for (const p of pro.tour.pages.filter((p) => !p.path.includes(":"))) {
+    pro.tour.go(p.path); await pause(350); await judge(p.path, p.title);
+    const row = root.querySelector("[data-row]") as HTMLElement | null, before = pro.tour.at();
+    if (row && !crashed.get(p.path)) { row.click(); await pause(350); if (pro.tour.at() !== before) { const to = pro.tour.at(), of = pro.tour.pages.find((x) => x.path.includes(":") && to.split("/").length === x.path.split("/").length && to.startsWith(x.path.split(":")[0])); if (!seen.some((s) => s.path === (of?.path ?? to))) { if (crashed.has(to)) crashed.set(of?.path ?? to, crashed.get(to)!); await judge(of?.path ?? to, of?.title ?? ""); } } }
+    pro.tour.go(p.path); await pause(150);
+    // Open each button in the screen's header, because forms are where mistakes hide.
+    for (let i = 0; i < Math.min(3, root.querySelectorAll(".k-actions .k-btn, .k-head .k-btn").length); i++) { (root.querySelectorAll(".k-actions .k-btn, .k-head .k-btn")[i] as HTMLElement)?.click(); await pause(250); const at = pro.tour.at(); if (crashed.get(at) && !seen.some((s) => s.problem && s.path === at)) seen.push({ path: at, title: title(), problem: `crashed after pressing a button: ${crashed.get(at)}` }); (document.querySelector(".k-x") as HTMLElement)?.click(); if (pro.tour.at() !== p.path) pro.tour.go(p.path); await pause(80); }
+  }
+  for (const p of pro.tour.pages) if (p.path.includes(":") && !seen.some((s) => s.path === p.path)) seen.push({ path: p.path, title: p.title, problem: undefined });
+  for (const b of lifeless) seen.push({ path: "", title: "", problem: `the button "${b}" does nothing` });
+  return seen;
+}
 
 class Guard extends React.Component<any, { bad: boolean }> {
   state = { bad: false };
@@ -140,9 +196,12 @@ function fail(e: unknown) { if (failed) return; failed = true; port?.postMessage
     addEventListener("message", function init(ev) {
       if (ev.source !== parent || ev.data?.t !== "init" || !ev.ports[0]) return;
       removeEventListener("message", init);
-      port = ev.ports[0]; me = ev.data.me;
+      port = ev.ports[0]; me = ev.data.me; const looking = !!ev.data.look;
+      Object.assign(pro.bridge, { say: (m: object) => port.postMessage(m), ask, me: () => me, Button, fields: { TextField, NumberField, DateField, SelectField, Toggle, PhotoField }, dead: (t: string) => lifeless.add(t),
+        screenFailed: (path: string, e: unknown) => { const at = pro.tour.at(); crashed.set(at, String((e as Error)?.message ?? e)); port.postMessage({ op: "screen", path, error: crashed.get(at) }); } });
       port.onmessage = ({ data }) => {
         if (data.op === "refresh") return listeners.forEach((f) => f());
+        if (data.op === "place") return places.forEach((f) => f(data.place));
         const w = waiting.get(data.n); waiting.delete(data.n);
         data.error ? w?.no(Object.assign(new Error(data.error), { shown: true })) : w?.ok(data.result);
       };
@@ -155,7 +214,7 @@ function fail(e: unknown) { if (failed) return; failed = true; port?.postMessage
         factory((n) => { if (n === "react") return React; if (n === "home") return kit; throw new Error(`Cannot import "${n}"`); }, module, module.exports);
         const App = module.exports.default;
         createRoot(document.getElementById("root")!).render(<Guard><App /></Guard>);
-        setTimeout(() => { if (failed) return; if (!document.getElementById("root")!.innerText.trim()) fail("The app opened to an empty screen."); else port.postMessage({ op: "opened" }); }, 900);
+        setTimeout(() => { if (failed) return; if (!document.getElementById("root")!.innerText.trim()) fail("The app opened to an empty screen."); else { port.postMessage({ op: "opened" }); if (looking) lookAround().then((screens) => port.postMessage({ op: "looked", screens }), () => port.postMessage({ op: "looked", screens: [] })); } }, 900);
       } catch (e) { fail(e); }
     });
   },

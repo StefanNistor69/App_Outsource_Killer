@@ -4,7 +4,7 @@
 import { z } from "zod";
 
 /** Raise this when open copies of the home must reload, or when icons must be drawn again. */
-export const CLIENT = 5;
+export const CLIENT = 6;
 
 export type Kind = string; // "text", "number?", "ref:customer", ... A trailing ? means optional.
 export type Fields = Record<string, Kind>;
@@ -17,6 +17,13 @@ export const VOCABULARY: Record<string, TypeDef> = {
   job: { label: "Jobs", fields: { title: "text", customer_id: "ref:customer?", person_id: "ref:person?", date: "date?", status: "text?", hours: "number?", notes: "text?", photo: "image?" } },
   time_entry: { label: "Hours worked", fields: { person_id: "ref:person", date: "date", hours: "number", note: "text?", job_id: "ref:job?" } },
   meal: { label: "Meals", fields: { name: "text", date: "date", calories: "number?", protein: "number?", notes: "text?" } },
+  product: { label: "Products", fields: { name: "text", sku: "text?", price: "number?", cost: "number?", stock: "number?", low_stock: "number?", category: "text?", status: "text?", description: "text?", image: "image?", image_url: "text?", supplier_id: "ref:supplier?" } },
+  order: { label: "Orders", fields: { number: "text?", customer_id: "ref:customer?", customer_name: "text?", date: "date", status: "text?", payment: "text?", total: "number?", items: "list?", address: "text?", notes: "text?" } },
+  supplier: { label: "Suppliers", fields: { name: "text", email: "text?", phone: "text?", address: "text?", notes: "text?" } },
+  task: { label: "Tasks", fields: { title: "text", due: "date?", status: "text?", priority: "text?", person_id: "ref:person?", notes: "text?" } },
+  expense: { label: "Expenses", fields: { title: "text", amount: "number", date: "date", category: "text?", notes: "text?", receipt: "image?" } },
+  invoice: { label: "Invoices", fields: { number: "text", customer_id: "ref:customer?", date: "date", due: "date?", status: "text?", total: "number?", items: "list?", notes: "text?" } },
+  place: { label: "Places", fields: { name: "text", lat: "number", lng: "number", kind: "text?", address: "text?", notes: "text?" } },
   workout: { label: "Workouts", fields: { name: "text", date: "date", minutes: "number?", intensity: "text?", notes: "text?" } },
 };
 
@@ -37,19 +44,21 @@ export const Effect = z.object({
 
 export const Manifest = z.object({
   summary: z.string().min(5).max(300),
-  rules: z.array(z.string().max(300)).max(20).default([]),
+  rules: z.array(z.string().max(300)).max(40).default([]),
   data: z.array(z.object({
     type: name,
     access: z.enum(["read", "write"]),
     worker: z.enum(["none", "read", "write"]).default("none"),
     why: z.string().min(3).max(200),
-  })).max(20),
-  custom_types: z.array(z.object({ name, label: z.string().min(1).max(40), fields })).max(10).default([]),
-  events: z.array(z.object({ name: eventName, description: z.string().max(200), fields })).max(10).default([]),
-  actions: z.array(z.object({ name, description: z.string().max(200), input: fields, effect: Effect })).max(10).default([]),
-  services: z.array(z.object({ name, requests: z.array(name).min(1).max(15), worker: z.boolean().default(false), why: z.string().min(3).max(200) })).max(10).default([]),
+  })).max(40),
+  custom_types: z.array(z.object({ name, label: z.string().min(1).max(40), fields })).max(30).default([]),
+  events: z.array(z.object({ name: eventName, description: z.string().max(200), fields })).max(25).default([]),
+  actions: z.array(z.object({ name, description: z.string().max(200), input: fields, effect: Effect })).max(25).default([]),
+  services: z.array(z.object({ name, requests: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,59}$/)).min(1).max(60), worker: z.boolean().default(false).describe("Workers may read"), worker_changes: z.boolean().default(false).describe("Workers may also make changes"), why: z.string().min(3).max(200) })).max(10).default([]),
   device: z.array(z.enum(["location", "map"])).max(2).default([]),
-  samples: z.record(name, z.array(z.record(z.string(), z.unknown())).max(20)).default({}),
+  samples: z.record(name, z.array(z.record(z.string(), z.unknown())).max(80)).default({}),
+  service_samples: z.record(z.string().regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/, "use service.request"), z.unknown()).default({}).describe("What a request answers, in the same shape the app gets it. Shown in the preview while the software is not connected"),
+  screens: z.array(z.object({ path: z.string().max(80), title: z.string().max(60), does: z.string().max(300) })).max(60).default([]).describe("Your plan: every screen and what a person can do there"),
 });
 export type Manifest = z.infer<typeof Manifest>;
 
