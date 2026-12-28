@@ -31,8 +31,8 @@ export const Service = z.object({
   website: z.string().url().optional().describe("Where a person can read about it and its terms"),
   auth: z.union([
     z.object({ type: z.literal("none") }),
-    z.object({ type: z.literal("header"), name: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{1,60}$/), prefix: z.string().max(20).default(""), help: z.string().min(5).max(300).describe("How the person gets a key") }),
-    z.object({ type: z.literal("query"), name: z.string().regex(/^[\w.-]{1,40}$/), help: z.string().min(5).max(300) }),
+    z.object({ type: z.literal("header"), name: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{1,60}$/), prefix: z.string().max(20).default(""), help: z.string().min(5).max(300).describe("One plain sentence: what the key is for and what it costs"), steps: z.array(z.string().min(3).max(160)).max(6).default([]).describe("How to get the key, for someone who has never done it: one action each, naming the exact buttons on the site"), key_url: z.string().url().refine((u) => u.startsWith("https://")).optional().describe("The page where the key is made") }),
+    z.object({ type: z.literal("query"), name: z.string().regex(/^[\w.-]{1,40}$/), help: z.string().min(5).max(300), steps: z.array(z.string().min(3).max(160)).max(6).default([]).describe("How to get the key, for someone who has never done it: one action each, naming the exact buttons on the site"), key_url: z.string().url().refine((u) => u.startsWith("https://")).optional().describe("The page where the key is made") }),
   ]).default({ type: "none" }),
   headers: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{1,60}$/), z.string().max(200)).default({}),
   daily_limit: z.number().int().min(1).max(20000).default(2000),
@@ -202,4 +202,19 @@ export function shape(v: unknown, depth = 0): unknown {
   if (depth > 4) return "object";
   const e = Object.entries(v as object);
   return Object.fromEntries([...e.slice(0, 60).map(([k, x]) => [k, shape(x, depth + 1)]), ...(e.length > 60 ? [["and_more", `${e.length - 60} more keys`]] : [])]);
+}
+
+/** People paste keys with quotes, spaces or the whole line around them. */
+export function tidyKey(raw: string, s: Service): { key: string; problem?: string } {
+  const bare = (x: string) => x.trim().replace(/^["'`\u201c\u201d]+|["'`\u201c\u201d,;]+$/g, "").trim();
+  let k = bare(raw);
+  if (s.auth.type !== "none") k = k.replace(new RegExp(`^${s.auth.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[:=]\\s*`, "i"), "");
+  if (s.auth.type === "header" && s.auth.prefix.trim()) { const p = s.auth.prefix.trim(); if (k.toLowerCase().startsWith(p.toLowerCase() + " ")) k = k.slice(p.length).trim(); }
+  k = bare(k);
+  if (!k) return { key: "", problem: "Paste the key first." };
+  if (/^https?:\/\//i.test(k)) return { key: "", problem: "That is a web address, not the key. The key is a long mix of letters and numbers." };
+  if (/^\S+@\S+\.\S+$/.test(k)) return { key: "", problem: "That is an email address, not the key. The key is a long mix of letters and numbers." };
+  if (/\s/.test(k)) return { key: "", problem: "That has spaces in it, so something extra was copied. Copy only the key and try again." };
+  if (k.length > 4000) return { key: "", problem: "That is too long to be a key." };
+  return { key: k };
 }

@@ -8,7 +8,7 @@ import { type AppRow, type ConnRow, type Env, type VersionRow, type Who, Problem
 import { live, saveDraft } from "./apps";
 import { guide } from "./guide";
 import { member } from "./auth";
-import { proposeService, serviceState } from "./services";
+import { proposeService, serviceState, servicesFor } from "./services";
 import { Service } from "../shared/service";
 import { cleanIcon, iconStatement } from "./icons";
 
@@ -37,7 +37,7 @@ function server(env: Env, who: Who, origin: string) {
         out.push({ app_id: a.id, name: a.name, state: a.live ? "in use" : "waiting for the person to keep it", summary: m?.summary, data: m?.data, events: m?.events, services: m?.services, actions: m?.actions.map(({ name, description, input }) => ({ name, description, input })) });
       }
       const conns = await all<ConnRow>(env, `SELECT * FROM connections WHERE workspace_id=? AND status<>'removed'`, ws);
-      const services = await all<{ name: string }>(env, `SELECT name FROM services WHERE workspace_id=?`, ws), offers = [];
+      const services = await servicesFor(env, ws), offers = [];
       for (const x of services) { const st = await serviceState(env, ws, x.name); offers.push({ service: x.name, title: st.description.title, about: st.description.about, state: st.state, requests: st.description.requests.map((r: any) => ({ name: r.name, about: r.about, params: r.params })) }); }
       return { apps: out, services: offers, connections: conns.map((c) => ({ from_app: c.from_app, event: c.event, to_app: c.to_app, action: c.action, description: c.description, status: c.status, problem: c.reason ?? undefined })) };
     }));
@@ -77,11 +77,11 @@ function server(env: Env, who: Who, origin: string) {
 
   s.registerTool("propose_service", {
     title: "Propose an outside service",
-    description: "Lets apps in this home read live or outside data (weather, transport, prices, news, sports, open data and so on). You describe the web address and its answers; the person allows it and enters any key privately. Read the build guide's section on services first. Sending an existing name proposes a change to it.",
+    description: "Lets apps in this home read live or outside data (weather, transport, prices, news, sports, open data and so on). You describe the web address and its answers. Sources without a key are tested at once and need nothing from the person until they keep the app, so always prefer them. Read the build guide's section on services first. Sending an existing name proposes a change to it.",
     inputSchema: { service: Service }, annotations: rw,
   }, safe(async ({ service }: { service: unknown }) => proposeService(env, who, service, origin)));
 
-  s.registerTool("check_service", { title: "Check a service", description: "Whether the person allowed the service, whether it answered, and the structure of its answers. Call this before writing an app that uses it.", inputSchema: { service: z.string() }, annotations: ro },
+  s.registerTool("check_service", { title: "Check a service", description: "Whether a service is ready and the structure of its answers. Call this before writing an app that uses a service you did not just propose.", inputSchema: { service: z.string() }, annotations: ro },
     safe(async ({ service }: { service: string }) => serviceState(env, ws, service)));
 
   s.registerTool("draw_icon", { title: "Draw an app icon", description: "Replaces the icon of an app that is already in use with one you draw as SVG. Follow the icon rules in the build guide.", inputSchema: { app_id: z.string(), icon_svg: z.string().max(40000) }, annotations: rw },

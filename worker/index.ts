@@ -4,7 +4,7 @@ import { checkPassword, endSession, makeUser, startSession, token, whoIs } from 
 import { cursor, deleteApp, details, home, publish } from "./apps";
 import { gate, problemWith } from "./gate";
 import { handleMcp } from "./mcp";
-import { manageService, useService } from "./services";
+import { keyHelp, manageService, useService } from "./services";
 import { iconFile, pinLink, pinnedPage, savePng } from "./icons";
 import type { ConnRow, VersionRow } from "./db";
 
@@ -49,6 +49,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     await env.DB.batch([env.DB.prepare(`INSERT INTO members VALUES (?,?,?)`).bind(inv.workspace_id, u, inv.role), personFor(env, inv.workspace_id, u, String(body.name).trim(), inv.role === "manager" ? "Manager" : "Worker")]);
     return json({}, 200, { "Set-Cookie": await startSession(env, u, inv.workspace_id, secure) });
   }
+  if (/^key\/[a-f0-9]{48}$/.test(path)) return json(await keyHelp(env, path.slice(4), post ? body : null, url.origin));
   if (path === "setup") return json({ needs_code: !!env.SIGNUP_CODE });
   if (post && path === "logout") { await endSession(env, req); return json({}, 200, { "Set-Cookie": "session=; Path=/; Max-Age=0" }); }
 
@@ -76,14 +77,14 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!r.meta.changes) throw new Problem("That permission was not found.", 404);
     return json({});
   }
-  if (post && area === "services" && verb) { await manageService(env, who, key, verb, body, url.origin); return json({}); }
+  if (post && area === "services" && verb) return json(await manageService(env, who, key, verb, body, url.origin));
   if (post && area === "versions") {
     const v = await one<VersionRow>(env, `SELECT v.* FROM versions v JOIN apps a ON a.id=v.app_id WHERE v.id=? AND a.workspace_id=?`, key, ws);
     if (!v) throw new Problem("That version was not found.", 404);
     if (verb === "opened") { await run(env, `UPDATE versions SET opened=?, error=? WHERE id=?`, body.ok ? "ok" : "failed", body.ok ? null : String(body.error).slice(0, 1000), v.id); return json({}); }
     if (verb === "keep") {
       if (v.opened !== "ok") throw new Problem("Open the preview first, so it can be tested.");
-      return json(await publish(env, who, v.id));
+      return json(await publish(env, who, v.id, body.seen && typeof body.seen === "object" ? body.seen : {}));
     }
     if (verb === "discard" && v.status === "draft") { await run(env, `UPDATE versions SET status='old' WHERE id=?`, v.id); return json({}); }
   }

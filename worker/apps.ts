@@ -3,7 +3,7 @@ import { CLIENT, VOCABULARY, type Manifest } from "../shared/model";
 import { checkApp } from "./check";
 import { live, recheck } from "./gate";
 import { cleanIcon, iconStatement } from "./icons";
-import { offered, servicesFor } from "./services";
+import { allowWithApp, isOperator, offered, servicesFor } from "./services";
 
 export async function saveDraft(env: Env, ws: string, a: { app_id?: string; name: string; icon: string; code: string; description_file: unknown; note?: string; icon_svg?: string }) {
   let app: AppRow | null = null;
@@ -29,11 +29,12 @@ export async function saveDraft(env: Env, ws: string, a: { app_id?: string; name
 }
 
 /** Puts a version into use: the manager's approval of its permissions. Also used for undo. */
-export async function publish(env: Env, who: Who, versionId: string) {
+export async function publish(env: Env, who: Who, versionId: string, seen: Record<string, string> = {}) {
   const ws = who.workspaceId;
   const v = await one<VersionRow>(env, `SELECT v.* FROM versions v JOIN apps a ON a.id=v.app_id WHERE v.id=? AND a.workspace_id=?`, versionId, ws);
   if (!v) throw new Problem("That version was not found.", 404);
   const m = JSON.parse(v.manifest) as Manifest, known = await typesFor(env, ws), sql = [];
+  if (v.status === "draft") await allowWithApp(env, who, m.services ?? [], seen);
   for (const t of m.custom_types) {
     if (VOCABULARY[t.name]) throw new Problem(`"${t.name}" clashes with the shared vocabulary.`);
     // Undo never drops fields that newer records may already use.
@@ -80,6 +81,7 @@ export async function home(env: Env, who: Who) {
     workspace: (await one<{ name: string }>(env, `SELECT name FROM workspaces WHERE id=?`, ws))!.name,
     apps: manager ? apps : apps.filter((a) => a.live && a.workers).map((a) => ({ ...a, draft: null, draft_svg: null })),
     connections,
+    operator: manager && (await isOperator(env, ws)),
     services: manager ? await servicesFor(env, ws) : [],
     cursor: await cursor(env, ws),
   };
@@ -91,6 +93,6 @@ export async function details(env: Env, ws: string, appId: string) {
   if (!app) throw new Problem("That app was not found.", 404);
   const versions = await all<VersionRow>(env, `SELECT id, app_id, n, status, name, icon, manifest, note, opened, error, created FROM versions WHERE app_id=? ORDER BY n DESC LIMIT 30`, appId);
   const types = await typesFor(env, ws);
-  return { app, versions: versions.map((v) => ({ ...v, manifest: JSON.parse(v.manifest) })), grants: await all(env, `SELECT type, access, worker, revoked FROM grants WHERE app_id=?`, appId), service_grants: await all(env, `SELECT g.service, g.worker, g.revoked, s.spec, s.next FROM service_grants g LEFT JOIN services s ON s.name=g.service AND s.workspace_id=? WHERE g.app_id=?`, ws, appId).then((l: any[]) => l.map((g) => ({ service: g.service, worker: g.worker, revoked: g.revoked, title: g.spec || g.next ? JSON.parse(g.spec ?? g.next).title : g.service }))), types: Object.fromEntries(Object.entries(types).map(([k, t]) => [k, t.label])) };
+  return { app, versions: versions.map((v) => ({ ...v, manifest: JSON.parse(v.manifest) })), grants: await all(env, `SELECT type, access, worker, revoked FROM grants WHERE app_id=?`, appId), service_grants: await all(env, `SELECT g.service, g.worker, g.revoked, s.spec, s.next FROM service_grants g LEFT JOIN services s ON s.id=(SELECT x.id FROM services x WHERE x.name=g.service AND (x.workspace_id=?1 OR x.id IN (SELECT service_id FROM library)) ORDER BY x.workspace_id=?1 DESC LIMIT 1) WHERE g.app_id=?2`, ws, appId).then((l: any[]) => l.map((g) => ({ service: g.service, worker: g.worker, revoked: g.revoked, title: g.spec || g.next ? JSON.parse(g.spec ?? g.next).title : g.service }))), types: Object.fromEntries(Object.entries(types).map(([k, t]) => [k, t.label])) };
 }
 export { live };

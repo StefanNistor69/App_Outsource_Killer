@@ -27,6 +27,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS service_grants (app_id TEXT NOT NULL, service TEXT NOT NULL, requests TEXT NOT NULL, worker INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (app_id, service))`,
   `CREATE TABLE IF NOT EXISTS service_use (service_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (service_id, day))`,
   `CREATE TABLE IF NOT EXISTS service_cache (key TEXT PRIMARY KEY, service_id TEXT NOT NULL, body TEXT, fetched INTEGER NOT NULL, until INTEGER NOT NULL, lease INTEGER NOT NULL, error TEXT)`,
+  `CREATE TABLE IF NOT EXISTS service_tests (service_id TEXT PRIMARY KEY, seen TEXT NOT NULL, shape TEXT NOT NULL, error TEXT)`,
+  `CREATE TABLE IF NOT EXISTS library (service_id TEXT PRIMARY KEY, created INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS key_links (id TEXT PRIMARY KEY, service_id TEXT NOT NULL, user_id TEXT NOT NULL, seen TEXT NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS service_cache_old ON service_cache (service_id, until)`,
   // Icons made before the iPhone centring fix are drawn again, once.
   `CREATE TABLE IF NOT EXISTS upgrades (name TEXT PRIMARY KEY)`,

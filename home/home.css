@@ -62,3 +62,4 @@ ul,ol{margin:0;padding:0;list-style:none}
 @media(prefers-reduced-motion:reduce){.pointer{animation:none!important}}
 .service dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 14px}.service dt{font-weight:650}.service dd{margin:0;overflow-wrap:anywhere}.service .field small{display:block;margin-top:6px;font-size:15px}.service>div{align-items:center}.service .textlink{padding:0 8px}
 .svc{flex-wrap:wrap}.svc>span{flex-basis:100%}.svc>div{display:flex;flex-wrap:wrap;gap:8px}.rows li>.service{flex:1;margin:0}
+.keysteps .steps{margin:4px 0 8px}.keysteps .steps .btn{margin-top:8px}.paste{display:flex;gap:8px;margin-top:8px}.paste input{flex:1;min-width:0;height:48px;border-radius:10px;border:1px solid #7f90a8;background:#fff;padding:0 12px}.paste .btn{margin-top:0!important}.helper{display:block!important;margin-bottom:12px}.notice.ask .btn.aslink{width:max-content}.svc>.notice{flex-basis:100%;margin:6px 0}

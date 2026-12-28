@@ -64,6 +64,7 @@ Claude connects from the internet, so this step needs the online version. It can
 - **Connections use no AI when they run.** Claude writes the mapping once. After approval, plain code runs it, once per event.
 - **Every app can have its own home screen icon.** It is offered as soon as an app is kept, and from every app after that. On a computer, a QR code hands over to the phone. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
 - **Services give apps data from the internet without giving them the internet.** Claude describes a source (address, requests, parameters, answer format) with `propose_service`. A manager sees where it reads from and what it sends, enters any key, and allows it. The gatekeeper then fetches, trims and shares the answers. A new source needs no code and no deploy.
+- **People should rarely meet a key.** Sources without a key are tested the moment Claude suggests them and are allowed together with the app. A source you connected can be offered to every home (Menu, Live data, Offer to every home), so your users never set it up. Only the first home made on an installation can offer sources; its managers run this Patchbay. When a key cannot be avoided, the person gets steps, a paste button and a link for a helper.
 - **Undo** switches back to a saved version. Records are not rolled back.
 
 ## Known limits of this version
