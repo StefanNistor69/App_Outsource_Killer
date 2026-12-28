@@ -3,11 +3,11 @@ import { api, ApiError, attempt, go, here, onToast, toast } from "./api";
 import { finishIcons } from "./icons";
 import qrcode from "qrcode-generator";
 import { Frame } from "./Frame";
-import type { Manifest } from "../shared/model";
+import { CLIENT, type Manifest } from "../shared/model";
 
 interface AppInfo { id: string; name: string; icon: string; live: string | null; draft: string | null; draft_n: number | null; icon_rev: number | null; icon_svg: string | null; draft_svg: string | null }
 interface Conn { id: string; from_app: string; to_app: string; event: string; action: string; mapping: string; description: string; status: "pending" | "active" | "paused"; reason: string | null; last_run: number | null }
-interface Home { me: { id: string; name: string; role: "manager" | "worker" }; workspace: string; apps: AppInfo[]; connections: Conn[]; cursor: number }
+interface Home { client: number; me: { id: string; name: string; role: "manager" | "worker" }; workspace: string; apps: AppInfo[]; connections: Conn[]; cursor: number }
 const CORDS = ["#2747d8", "#e09600", "#c2327a", "#00857c", "#7a4fd0", "#c9502b"];
 const cord = (i: number) => CORDS[i % CORDS.length];
 const ready = (a: AppInfo) => !!a.icon_rev && a.icon_svg === null;
@@ -30,7 +30,12 @@ export function App() {
   useEffect(() => onToast((t, bad = false) => setNote({ t, bad, n: Date.now() })), []);
   useEffect(() => { if (!note) return; const k = setTimeout(() => setNote(null), note.bad ? 6000 : 2800); return () => clearTimeout(k); }, [note]);
   const refresh = useCallback(async () => {
-    try { setHome(await api<Home>("home")); setOffline(false); } catch (e) { const s = (e as ApiError).status; if (s === 401) setHome("out"); else setOffline(true); }
+    try {
+      const h = await api<Home>("home");
+      // A phone can keep an old copy open for days. Reload once when the server has moved on, but never while someone is working in an app.
+      if (h.client !== CLIENT && !/^\/(a|h\/app)\//.test(location.pathname)) { let tried = true; try { tried = sessionStorage.getItem("moved") === String(h.client); sessionStorage.setItem("moved", String(h.client)); } catch {} if (!tried) return location.reload(); }
+      setHome(h); setOffline(false);
+    } catch (e) { const s = (e as ApiError).status; if (s === 401) setHome("out"); else setOffline(true); }
   }, []);
   useEffect(() => { refresh(); const k = setInterval(() => document.visibilityState === "visible" && refresh(), 3000); const v = () => document.visibilityState === "visible" && refresh(); addEventListener("visibilitychange", v); return () => { clearInterval(k); removeEventListener("visibilitychange", v); }; }, [refresh]);
   useEffect(() => { if (home && home !== "out") { const next = new URLSearchParams(location.search).get("next"); if (next?.startsWith("/authorize?")) location.href = next; } }, [home]);

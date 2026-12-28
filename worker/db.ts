@@ -23,10 +23,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS version_icons (version_id TEXT PRIMARY KEY, svg TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS app_icons (app_id TEXT PRIMARY KEY, svg TEXT NOT NULL, png TEXT, rev INTEGER NOT NULL, failed INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, user_id TEXT NOT NULL, workspace_id TEXT NOT NULL, expires INTEGER NOT NULL)`,
-  // Icons made before the centring fix are drawn again, once.
+  // Icons made before the iPhone centring fix are drawn again, once.
   `CREATE TABLE IF NOT EXISTS upgrades (name TEXT PRIMARY KEY)`,
-  `UPDATE app_icons SET png=NULL, rev=rev+1 WHERE NOT EXISTS (SELECT 1 FROM upgrades WHERE name='centred-icons')`,
-  `INSERT OR IGNORE INTO upgrades VALUES ('centred-icons')`,
+  `UPDATE app_icons SET png=NULL, rev=rev+1 WHERE NOT EXISTS (SELECT 1 FROM upgrades WHERE name='icons-3')`,
+  `INSERT OR IGNORE INTO upgrades VALUES ('icons-3')`,
   `CREATE INDEX IF NOT EXISTS log_ws ON log (workspace_id, id)`,
 ];
 let ready: Promise<unknown> | null = null;

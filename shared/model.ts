@@ -3,6 +3,9 @@
 // home for previews, so both follow exactly the same rules.
 import { z } from "zod";
 
+/** Raise this when open copies of the home must reload, or when icons must be drawn again. */
+export const CLIENT = 3;
+
 export type Kind = string; // "text", "number?", "ref:customer", ... A trailing ? means optional.
 export type Fields = Record<string, Kind>;
 export interface TypeDef { label: string; fields: Fields }

@@ -1,5 +1,5 @@
 import { type AppRow, type Env, type VersionRow, type Who, Problem, all, id, logStatement, one, run, typesFor } from "./db";
-import { VOCABULARY, type Manifest } from "../shared/model";
+import { CLIENT, VOCABULARY, type Manifest } from "../shared/model";
 import { checkApp } from "./check";
 import { live, recheck } from "./gate";
 import { cleanIcon, iconStatement } from "./icons";
@@ -72,6 +72,7 @@ export async function home(env: Env, who: Who) {
     `SELECT a.*, d.id AS draft, d.n AS draft_n, EXISTS(SELECT 1 FROM grants g WHERE g.app_id=a.id AND g.worker<>'none' AND g.revoked=0) AS workers, i.rev AS icon_rev, CASE WHEN i.png IS NULL THEN i.svg END AS icon_svg, vi.svg AS draft_svg FROM apps a LEFT JOIN app_icons i ON i.app_id=a.id LEFT JOIN versions d ON d.app_id=a.id AND d.status='draft' LEFT JOIN version_icons vi ON vi.version_id=d.id WHERE a.workspace_id=? ORDER BY a.created`, ws);
   const connections = manager ? await all(env, `SELECT c.id, c.from_app, c.to_app, c.event, c.action, c.mapping, c.description, c.status, c.reason, c.last_run FROM connections c WHERE c.workspace_id=? AND c.status<>'removed' ORDER BY c.created`, ws) : [];
   return {
+    client: CLIENT,
     me: { id: who.userId, name: who.name, role: who.role },
     workspace: (await one<{ name: string }>(env, `SELECT name FROM workspaces WHERE id=?`, ws))!.name,
     apps: manager ? apps : apps.filter((a) => a.live && a.workers).map((a) => ({ ...a, draft: null, draft_svg: null })),

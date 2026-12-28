@@ -1,5 +1,6 @@
 // App icons, and the page that lets one app sit on the home screen by itself.
 import { type AppRow, type Env, type Who, Problem, one, run } from "./db";
+import { CLIENT } from "../shared/model";
 import { member, sha, startSession, token, whoIs } from "./auth";
 
 /** Claude draws the icon. It is only ever shown as an image, and only simple shapes are let through. */
@@ -21,6 +22,7 @@ export const iconStatement = (env: Env, appId: string, svg: string) =>
 export async function savePng(env: Env, ws: string, appId: string, body: any) {
   const app = await one<AppRow>(env, `SELECT * FROM apps WHERE id=? AND workspace_id=?`, appId, ws);
   if (!app) throw new Problem("That app was not found.", 404);
+  if (body.client !== CLIENT) throw new Problem("Close Patchbay and open it again to get the new version.", 409); // an old copy would save old icons
   const png = String(body.png ?? "");
   if (!/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(png) || png.length > 800_000) throw new Problem("That icon could not be saved.");
   if (body.rev) await run(env, `UPDATE app_icons SET png=?, failed=? WHERE app_id=? AND rev=?`, png, body.failed ? 1 : 0, appId, Number(body.rev));
