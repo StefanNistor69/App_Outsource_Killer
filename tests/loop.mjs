@@ -66,7 +66,7 @@ try {
       ok(true, "the preview works with sample data");
     }
     await page.getByRole("button", { name: "Keep this app" }).click(); if (n === "jobs") await shot("05-permissions");
-    await page.getByRole("button", { name: "Allow and keep" }).click(); await page.locator(`[data-app="${r.app_id}"]`).waitFor();
+    await page.getByRole("button", { name: "Allow and keep" }).click(); await page.getByRole("heading", { name: / is ready$/ }).waitFor(); if (n === "jobs") { await page.locator("svg.qr").waitFor(); await shot("19-ready"); } await page.goto(B); await page.locator(`[data-app="${r.app_id}"]`).waitFor();
   }
   ok(true, "three apps built through Claude and kept");
   await page.waitForFunction(() => document.querySelectorAll(".socket img.appicon").length === 3); const png = await fetch(`${B}/icon/${ids.jobs}.png`), bytes = Buffer.from(await png.arrayBuffer());
@@ -103,10 +103,14 @@ try {
   // One app on the home screen by itself
   const ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1";
   const iosCtx = await browser.newContext({ ...phone, userAgent: ua }), ip = await iosCtx.newPage(); ip.setDefaultTimeout(12000); await ip.goto(B); await ip.fill("[name=email]", "ana@example.com"); await ip.fill("[name=password]", "another long one"); await ip.getByRole("button", { name: "Sign in" }).click(); await ip.locator(".socket").first().waitFor();
-  await ip.locator(".socket").first().click(); await ip.getByRole("button", { name: "Add to phone" }).click(); await ip.getByText("Add Jobs to your home screen").waitFor(); await shot("21-pin", ip);
+  await ip.locator(".socket").first().click(); await ip.getByRole("button", { name: "Add to phone" }).click(); await ip.getByText("Last step for Jobs").waitFor(); await ip.getByText("Tap the three dots").waitFor(); await shot("21-pin", ip);
   const head = await ip.evaluate(() => ({ title: document.title, icon: document.querySelector("[rel=apple-touch-icon]").getAttribute("href"), name: document.querySelector("[name=apple-mobile-web-app-title]").content, man: document.querySelector("[rel=manifest]").href })), pm = await (await fetch(head.man)).json(), main = await (await fetch(`${B}/manifest.webmanifest`)).json();
   ok(head.title === "Jobs" && head.name === "Jobs" && head.icon.includes(ids.jobs) && pm.name === "Jobs" && pm.id !== main.id && !(new URL(pm.start_url, B).pathname.startsWith(main.scope)), "the app installs with its own name, icon and address", [head, pm]);
   const fresh = await browser.newContext({ ...phone, userAgent: ua }), icon = await fresh.newPage(); icon.setDefaultTimeout(12000); await icon.goto(B + pm.start_url); await icon.frameLocator("iframe").getByText("Jobs").first().waitFor(); ok(!icon.url().includes("k=") && (await icon.locator(".run > header").count()) === 0, "a new iPhone icon opens straight into the app, already signed in"); await shot("22-alone", icon);
+  const viaQr = (await post(page, `apps/${ids.staff}/link`, {})).body.url;
+  const scan = await (await browser.newContext({ ...phone, userAgent: ua })).newPage(); scan.setDefaultTimeout(12000); await scan.goto(viaQr); await scan.getByText("Last step for Staff").waitFor(); ok(!scan.url().includes("k="), "scanning the code on a laptop opens the last step on the phone, signed in");
+  const again = await (await browser.newContext(phone)).newPage(); await again.goto(viaQr); await again.getByRole("button", { name: "Sign in" }).waitFor(); ok((await post(ana, `apps/${ids.staff}/link`, {})).status === 404, "the code works once, and workers get codes only for their own apps");
+  const inst = await browser.newContext({ ...phone, userAgent: ua, storageState: await iosCtx.storageState() }), ih = await inst.newPage(); await ih.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true })); await ih.goto(`${B}/h/app/${ids.jobs}/pin`); await ih.waitForFunction(() => document.querySelector("a.big")?.href); ok((await ih.getByRole("link", { name: "Continue in Safari" }).getAttribute("href")).startsWith("x-safari-http"), "from the installed home, one tap hands over to Safari"); await shot("23-hop", ih);
   const thief = await (await browser.newContext(phone)).newPage(); await thief.goto(B + pm.start_url); await thief.getByRole("button", { name: "Sign in" }).waitFor(); ok(true, "that link cannot be used a second time"); 
   await thief.goto(`${B}/a/${ids.jobs}`); await thief.getByRole("button", { name: "Sign in" }).waitFor(); ok(true, "and the app's address alone lets nobody in");
   const rd = await call("draw_icon", { app_id: ids.jobs, icon_svg: load("jobs").icon_svg.replace("#ffb01f", "#c2327a") }); await page.waitForTimeout(3800); const b2 = Buffer.from(await (await fetch(`${B}/icon/${ids.jobs}.png`)).arrayBuffer()); ok(rd.saved && !b2.equals(bytes) && b2.readUInt32BE(16) === 512, "Claude can redraw an icon later");

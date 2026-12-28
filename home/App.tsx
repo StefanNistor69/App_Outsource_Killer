@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, attempt, go, here, onToast, toast } from "./api";
 import { finishIcons } from "./icons";
+import qrcode from "qrcode-generator";
 import { Frame } from "./Frame";
 import type { Manifest } from "../shared/model";
 
@@ -46,8 +47,8 @@ export function App() {
     const h = home, app = parts[0] === "app" ? h.apps.find((a) => a.id === parts[1]) : undefined, boss = h.me.role === "manager";
     if (app && parts[2] === "preview" && boss) view = app.draft ? <Preview key={app.draft} home={h} app={app} refresh={refresh} /> : <Page title="Nothing to preview"><p>This version has already been kept or discarded.</p></Page>;
     else if (app && parts[2] === "settings" && boss) view = <Settings home={h} app={app} refresh={refresh} />;
-    else if (app?.live && parts[2] === "pin") view = <Pin app={app} />;
-    else if (app?.live) view = <div className="run"><header><button className="back" onClick={() => go("/")}>Home</button><span>{app.name}</span>{boss ? <button className="back" onClick={() => go(`/app/${app.id}/settings`)}>Details</button> : <button className="back" onClick={() => go(`/app/${app.id}/pin`)}>Add to phone</button>}</header><Frame key={app.live} version={app.live} app={app.id} me={h.me} name={app.name} cursor={h.cursor} /></div>;
+    else if (app?.live && (parts[2] === "pin" || parts[2] === "ready")) view = <Pin app={app} fresh={parts[2] === "ready"} />;
+    else if (app?.live) view = <div className="run"><header><button className="back" onClick={() => go("/")}>Home</button><span>{app.name}</span>{boss ? <button className="back" onClick={() => go(`/app/${app.id}/settings`)}>Details</button> : <button className="back" onClick={() => go(`/app/${app.id}/pin`)}>Add to phone</button>}</header>{boss && <Offer app={app} />}<Frame key={app.live} version={app.live} app={app.id} me={h.me} name={app.name} cursor={h.cursor} /></div>;
     else if (path === "/create" && boss) view = <Create home={h} />;
     else if (path === "/connections" && boss) view = <Connections home={h} refresh={refresh} />;
     else if (path === "/activity" && boss) view = <Activity />;
@@ -107,7 +108,7 @@ function Preview({ home, app, refresh }: { home: Home; app: AppInfo; refresh(): 
   const v = d?.versions.find((x: any) => x.id === app.draft), m: Manifest | undefined = v?.manifest;
   const opened = (ok: boolean, error?: string) => { if (sent.current && ok) return; sent.current = true; attempt(async () => { await api(`versions/${app.draft}/opened`, { ok, error }); setState({ ok, error }); }); };
   const discard = () => attempt(async () => { await api(`versions/${app.draft}/discard`, {}); await refresh(); go("/"); }, "Discarded");
-  const keep = () => attempt(async () => { const r = await api(`versions/${app.draft}/keep`, {}); await refresh(); go("/"); toast(r.paused.length ? r.paused.length === 1 ? "Kept. One connection is paused because it no longer fits." : `Kept. ${r.paused.length} connections are paused because they no longer fit.` : `${v.name} is ready`); });
+  const keep = () => attempt(async () => { const first = !app.live, r = await api(`versions/${app.draft}/keep`, {}); await refresh(); go(first ? `/app/${app.id}/ready` : "/"); if (!first) toast(r.paused.length ? r.paused.length === 1 ? "Kept. One connection is paused because it no longer fits." : `Kept. ${r.paused.length} connections are paused because they no longer fit.` : `${v.name} is ready`); });
   return <div className="run">
     <header className="try"><button className="back" onClick={() => go("/")}>Home</button><span>Trying {v?.name ?? app.name} with sample data</span></header>
     {m && <Frame version={app.draft!} app={app.id} me={home.me} name={v.name} preview={m} onOpened={opened} />}
@@ -175,25 +176,79 @@ function Create({ home }: { home: Home }) {
   </Page>;
 }
 
-/* Adding one app. The steps must happen on the app's own page, because that page carries its name and icon. */
-function Pin({ app }: { app: AppInfo }) {
-  const url = `/a/${app.id}?pin=1`, inside = standalone() && (isIos() || isAndroid());
-  useEffect(() => { if (!inside) location.replace(url); }, [inside, url]);
-  if (inside) return <Page title={`Add ${app.name}`} back={`/app/${app.id}`}><Icon a={app} size={96} /><p>Your phone adds icons from the browser. Copy this link and open it in {isIos() ? "Safari" : "Chrome"}.</p><Copy text={location.origin + url} /></Page>;
-  return null;
+/* Adding one app. Only the app's own page carries its name and icon, so the last step always happens there,
+   in the phone's browser. Everything before that is done for the person. */
+function Pin({ app, fresh = false }: { app: AppInfo; fresh?: boolean }) {
+  const phone = isIos() || isAndroid(), page = `/a/${app.id}?pin=1`, [link, setLink] = useState(""), [waited, setWaited] = useState(false), ok = ready(app) || waited;
+  const hop = !phone || standalone(); // from the installed home, or from a computer
+  useEffect(() => { const k = setTimeout(() => setWaited(true), 5000); return () => clearTimeout(k); }, []);
+  useEffect(() => {
+    if (!hop) return;
+    const get = () => attempt(async () => setLink((await api(`apps/${app.id}/link`, {})).url));
+    get(); const k = setInterval(get, 8 * 60_000); return () => clearInterval(k); // links last ten minutes
+  }, [hop, app.id]);
+  useEffect(() => { if (!hop && !fresh && ok) location.replace(page); }, [hop, fresh, ok, page]);
+  const bare = link.replace(/^https?:\/\//, ""), direct = isIos() ? link.replace(/^http/, "x-safari-http") : `intent://${bare}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;end`;
+  return <div className="page pin"><header className="top"><button className="back" onClick={() => go(fresh ? "/" : `/app/${app.id}`)}>{fresh ? "Home" : "Back"}</button></header>
+    <div className="hero"><Icon a={app} size={120} /><h1>{fresh ? `${app.name} is ready` : `Put ${app.name} on your phone`}</h1></div>
+    {phone ? <>
+      {!hop ? <a className={ok ? "btn aslink big" : "btn aslink big wait"} href={ok ? page : undefined}>{ok ? "Add to home screen" : "Finishing the icon"}</a>
+        : <><a className={ok && link ? "btn aslink big" : "btn aslink big wait"} href={ok && link ? direct : undefined}>Continue in {isIos() ? "Safari" : "Chrome"}</a><p className="fine">Phones add icons from the browser. You will already be signed in there.</p>{link && <details><summary>It did not open</summary><p>Copy this link and paste it into {isIos() ? "Safari" : "Chrome"}. It works once, for ten minutes.</p><Copy text={link} /></details>}</>}
+    </> : <div className="scan">{ok && link ? <Qr text={link} /> : <div className="qr" />}<div><h2>Scan this with your phone</h2><p>Point your phone's camera at the code and tap the link. You will already be signed in.</p><p className="fine">The code signs in as you, once, and changes every few minutes. Scan it with your own phone only.</p><a className="textlink" href={page}>Install on this computer instead</a></div></div>}
+    {fresh && <Btn kind="quiet" onClick={() => go(`/app/${app.id}`)}>Open it now</Btn>}
+  </div>;
 }
+function Qr({ text }: { text: string }) {
+  const q = qrcode(0, "M"); q.addData(text); q.make(); const n = q.getModuleCount(); let d = "";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+  return <svg className="qr" viewBox={`-3 -3 ${n + 6} ${n + 6}`} role="img" aria-label="QR code that opens this app on your phone" shapeRendering="crispEdges"><path d={d} fill="#17233b" /></svg>;
+}
+
+const seen = (id: string) => { try { return localStorage.getItem(`pin-${id}`) === "1"; } catch { return true; } };
+const markSeen = (id: string) => { try { localStorage.setItem(`pin-${id}`, "1"); } catch {} };
+function Offer({ app }: { app: AppInfo }) {
+  const [gone, setGone] = useState(seen(app.id));
+  return gone ? null : <div className="offer"><button onClick={() => { markSeen(app.id); go(`/app/${app.id}/pin`); }}>Put {app.name} on your {isIos() || isAndroid() ? "home screen" : "phone"}</button><button onClick={() => { markSeen(app.id); setGone(true); }}>Hide</button></div>;
+}
+
 function Pinned({ home, id }: { home: Home; id: string }) {
   const [guide, setGuide] = useState(new URLSearchParams(location.search).has("pin") && !standalone()), app = home.apps.find((a) => a.id === id);
   if (!app?.live) return <div className="page"><h1>This app is not available</h1><p>It was deleted, or you no longer have access to it.</p><a className="btn aslink" href="/h/">Open your home</a></div>;
-  if (guide) return <div className="page"><header className="top"><a className="back aslink" href={`/h/app/${id}`}>Back</a></header><div className="ident pinhead"><Icon a={app} size={104} /><h1>Add {app.name} to your home screen</h1></div><InstallSteps pin /><Btn kind="quiet" onClick={() => { history.replaceState({}, "", `/a/${id}`); setGuide(false); }}>Use it here instead</Btn></div>;
+  if (guide) return <Guide app={app} skip={() => { history.replaceState({}, "", `/a/${id}`); setGuide(false); }} />;
   return <div className="run alone"><Frame key={app.live} version={app.live} app={app.id} me={home.me} name={app.name} cursor={home.cursor} /></div>;
 }
 
-function InstallSteps({ pin = false }: { pin?: boolean }) {
+const Dots = () => <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>;
+const Share = () => <svg viewBox="0 0 24 24" className="stroke"><path d="M12 15V3M8 6.5L12 3l4 3.5M8 10H5.5v11h13V10H16" /></svg>;
+const Plus = () => <svg viewBox="0 0 24 24" className="stroke"><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M12 8v8M8 12h8" /></svg>;
+/* The page the icon is added from. It shows only the steps for the browser that is open, and points at the first button. */
+function Guide({ app, skip }: { app: AppInfo; skip(): void }) {
+  const ua = navigator.userAgent, ios = isIos(), otherIos = /CriOS|FxiOS|EdgiOS/.test(ua), dots = ios && !otherIos && Number(/Version\/(\d+)/.exec(ua)?.[1] ?? 0) >= 26, pad = ios && !/iphone/i.test(ua);
+  const [prompt, setPrompt] = useState<any>((window as any).__install), [added, setAdded] = useState(false), [late, setLate] = useState(false);
+  useEffect(() => {
+    const f = (e: Event) => { e.preventDefault(); setPrompt(e); }, d = () => setAdded(true), k = setTimeout(() => setLate(true), 4000);
+    addEventListener("beforeinstallprompt", f); addEventListener("appinstalled", d);
+    return () => { clearTimeout(k); removeEventListener("beforeinstallprompt", f); removeEventListener("appinstalled", d); };
+  }, []);
+  const steps: [ReactNode, ReactNode][] = ios
+    ? [...(dots ? [[<Dots />, "Tap the three dots"] as [ReactNode, ReactNode]] : []), [<Share />, "Tap Share"], [<Plus />, <>Tap Add to Home Screen<small>Scroll down if you don't see it</small></>], [<b>Add</b>, "Tap Add"]]
+    : [[<Dots />, "Open the browser menu"], [<Plus />, "Tap Add to Home screen, or Install"], [<b>OK</b>, "Confirm"]];
+  if (added) return <div className="page pin"><div className="hero"><Icon a={app} size={120} /><h1>{app.name} is on your home screen</h1></div><p>You can close this page and open it from there.</p></div>;
+  return <div className={`page pin guide ${ios && !pad && !otherIos ? (dots ? "corner" : "middle") : ""}`}>
+    <div className="hero"><Icon a={app} size={96} /><h1>{ios || (late && !prompt) ? `Last step for ${app.name}` : `Add ${app.name}`}</h1></div>
+    {prompt ? <Btn onClick={async () => { await prompt.prompt(); if ((await prompt.userChoice)?.outcome === "accepted") setAdded(true); setPrompt(null); }}>Add to home screen</Btn>
+      : !ios && !late ? <p>Getting it ready.</p>
+      : <ol className="taps">{steps.map(([g, t], i) => <li key={i}><span className="glyph">{g}</span><span>{t}</span></li>)}</ol>}
+    <button className="link" onClick={skip}>Use it here without adding</button>
+    {ios && !pad && !otherIos && <div className="pointer" aria-hidden="true"><span>Start here</span><svg viewBox="0 0 24 40"><path d="M12 2v32M3 26l9 10 9-10" /></svg></div>}
+  </div>;
+}
+
+function InstallSteps() {
   const ios = isIos(), android = isAndroid(), [ready, setReady] = useState<any>((window as any).__install);
   useEffect(() => { const f = (e: Event) => { e.preventDefault(); setReady(e); }; addEventListener("beforeinstallprompt", f); return () => removeEventListener("beforeinstallprompt", f); }, []);
   return <>{ready && <p><Btn onClick={async () => { await ready.prompt(); }}>Add it now</Btn></p>}
-    {(ios || !android) && <><h2>iPhone</h2><ol className="steps"><li>Open this page in Safari.</li><li>Tap Share. In newer versions of Safari it is behind the button with three dots.</li><li>Scroll down and tap Add to Home Screen, then Add.</li>{!pin && <li>Open it from your home screen and sign in once more.</li>}</ol></>}
+    {(ios || !android) && <><h2>iPhone</h2><ol className="steps"><li>Open this page in Safari.</li><li>Tap Share. In newer versions of Safari it is behind the button with three dots.</li><li>Scroll down and tap Add to Home Screen, then Add.</li><li>Open it from your home screen and sign in once more.</li></ol></>}
     {(android || !ios) && <><h2>Android</h2><ol className="steps"><li>Open this page in Chrome.</li><li>Tap the menu with three dots.</li><li>Tap Add to Home screen, then Install.</li></ol></>}
     {!ios && !android && <><h2>Computer</h2><ol className="steps"><li>In Chrome or Edge, choose the install icon at the end of the address bar.</li></ol></>}</>;
 }

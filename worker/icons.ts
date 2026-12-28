@@ -1,5 +1,5 @@
 // App icons, and the page that lets one app sit on the home screen by itself.
-import { type AppRow, type Env, Problem, one, run } from "./db";
+import { type AppRow, type Env, type Who, Problem, one, run } from "./db";
 import { member, sha, startSession, token, whoIs } from "./auth";
 
 /** Claude draws the icon. It is only ever shown as an image, and only simple shapes are let through. */
@@ -34,6 +34,18 @@ export async function iconFile(env: Env, url: URL) {
   return new Response(Uint8Array.from(atob(r.png), (c) => c.charCodeAt(0)), { headers: { "Content-Type": "image/png", "Cache-Control": url.searchParams.has("v") ? "public, max-age=31536000, immutable" : "no-cache", "X-Content-Type-Options": "nosniff" } });
 }
 
+async function newKey(env: Env, who: Who, appId: string, minutes: number) {
+  const k = token();
+  await env.DB.batch([env.DB.prepare(`DELETE FROM pins WHERE expires<?`).bind(Date.now()), env.DB.prepare(`INSERT INTO pins VALUES (?,?,?,?,?)`).bind(await sha(k), appId, who.userId, who.workspaceId, Date.now() + minutes * 60_000)]);
+  return k;
+}
+/** Carries someone from the installed home, or from their computer, to their phone's browser without signing in again. */
+export async function pinLink(env: Env, who: Who, appId: string, origin: string) {
+  const app = await one(env, `SELECT 1 FROM apps a WHERE a.id=? AND a.workspace_id=? AND a.live IS NOT NULL AND (?='manager' OR EXISTS (SELECT 1 FROM grants g WHERE g.app_id=a.id AND g.worker<>'none' AND g.revoked=0))`, appId, who.workspaceId, who.role);
+  if (!app) throw new Problem("That app was not found.", 404);
+  return `${origin}/a/${appId}?pin=1&k=${await newKey(env, who, appId, 10)}`;
+}
+
 export async function pinnedPage(req: Request, env: Env, url: URL) {
   const [, , appId, file] = url.pathname.split("/"), secure = url.protocol === "https:";
   const app = await one<{ name: string; rev: number | null }>(env, `SELECT a.name, i.rev FROM apps a LEFT JOIN app_icons i ON i.app_id=a.id WHERE a.id=? AND a.live IS NOT NULL`, appId ?? "");
@@ -50,8 +62,8 @@ export async function pinnedPage(req: Request, env: Env, url: URL) {
   const who = await whoIs(env, req);
   if (key) {
     // iPhone gives every home screen icon its own storage, so a new icon would start signed out.
-    // This key signs in the person who added it: once, within the hour, and only from the icon itself.
-    const headers = new Headers({ Location: `/a/${appId}`, "Cache-Control": "no-store" });
+    // This key signs in the person who asked for it: once, for a short time, and never from a link on another site.
+    const headers = new Headers({ Location: `/a/${appId}${url.searchParams.has("pin") ? "?pin=1" : ""}`, "Cache-Control": "no-store" });
     const site = req.headers.get("sec-fetch-site");
     if (!who && (!site || site === "none")) {
       const pin = await one<{ id: string; user_id: string; workspace_id: string }>(env, `SELECT * FROM pins WHERE id=? AND app_id=? AND expires>?`, await sha(key), appId, Date.now());
@@ -66,9 +78,7 @@ export async function pinnedPage(req: Request, env: Env, url: URL) {
   if (!app) return out;
   let manifest = `/a/${appId}/app.webmanifest`;
   if (who && url.searchParams.has("pin") && /iPhone|iPad|Macintosh/.test(req.headers.get("user-agent") ?? "") && (await one(env, `SELECT 1 FROM apps WHERE id=? AND workspace_id=?`, appId, who.workspaceId))) {
-    const k = token();
-    await env.DB.batch([env.DB.prepare(`DELETE FROM pins WHERE expires<?`).bind(Date.now()), env.DB.prepare(`INSERT INTO pins VALUES (?,?,?,?,?)`).bind(await sha(k), appId, who.userId, who.workspaceId, Date.now() + 3_600_000)]);
-    manifest += `?k=${k}`;
+    manifest += `?k=${await newKey(env, who, appId, 60)}`;
   }
   const set = (attr: string, v: string) => ({ element(e: Element) { e.setAttribute(attr, v); } });
   return new HTMLRewriter()

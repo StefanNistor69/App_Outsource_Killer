@@ -4,7 +4,7 @@ import { checkPassword, endSession, makeUser, startSession, token, whoIs } from 
 import { cursor, deleteApp, details, home, publish } from "./apps";
 import { gate, problemWith } from "./gate";
 import { handleMcp } from "./mcp";
-import { iconFile, pinnedPage, savePng } from "./icons";
+import { iconFile, pinLink, pinnedPage, savePng } from "./icons";
 import type { ConnRow, VersionRow } from "./db";
 
 type FullEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
@@ -56,6 +56,8 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "home") return json(await home(env, who));
   if (path === "cursor") return json({ cursor: await cursor(env, who.workspaceId) });
   if (post && path === "gate") return json(await gate(env, who, body));
+
+  if (post && /^apps\/[a-z0-9]+\/link$/.test(path)) return json({ url: await pinLink(env, who, path.split("/")[1], url.origin) });
 
   if (who.role !== "manager") throw new Problem("Only managers can do that.", 403);
   const ws = who.workspaceId, [area, key, verb] = path.split("/");

@@ -60,7 +60,7 @@ Claude connects from the internet, so this step needs the online version. It can
 - **No deploy per app.** App code is a database row. The home loads the kept version into a sandboxed frame.
 - **Claude proposes, people approve.** The MCP server has no tool to approve an app, permission or connection, and none to read records.
 - **Connections use no AI when they run.** Claude writes the mapping once. After approval, plain code runs it, once per event.
-- **Every app can have its own home screen icon.** Open an app, then Details, then Add to home screen. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
+- **Every app can have its own home screen icon.** It is offered as soon as an app is kept, and from every app after that. On a computer, a QR code hands over to the phone. Claude draws the icon as simple shapes; a manager's browser turns it into the PNG phones need. The home lives under `/h` and each app under `/a/<id>`, so phones treat them as separate apps.
 - **Undo** switches back to a saved version. Records are not rolled back.
 
 ## Known limits of this version
